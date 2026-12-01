@@ -207,8 +207,12 @@ def _riesgo_transito(moneda: str, minutos: float, cfg: Config) -> float:
     return cfg.z_riesgo * sigma * math.sqrt(minutos / MINUTOS_ANIO)
 
 
-def aplicar_arista(a: Arista, cantidad: float, precio: dict[str, float], cfg: Config) -> float | None:
-    """Cantidad que llega al destino si entran `cantidad` unidades por la arista."""
+def aplicar_arista(a: Arista, cantidad: float, precio: dict[str, float], cfg: Config,
+                   con_riesgo: bool = True) -> float | None:
+    """Cantidad que llega al destino si entran `cantidad` unidades por la arista.
+
+    `con_riesgo` descuenta el colchón por riesgo de tránsito (para estimar). Al ejecutar en papel se
+    pasa False: ahí el riesgo ya se refleja en los precios reales posteriores."""
     if a.tipo == "vender":
         return vender(a.libro, cantidad)
     if a.tipo == "comprar":
@@ -216,8 +220,10 @@ def aplicar_arista(a: Arista, cantidad: float, precio: dict[str, float], cfg: Co
     moneda = a.origen[1]
     if cfg.inventario:
         return cantidad * (1 - cfg.costo_rebalanceo)
-    fija, _ = cfg.retiros[moneda]
+    fija, minutos = cfg.retiros[moneda]
     neto = cantidad - fija
+    if con_riesgo:
+        neto -= cantidad * _riesgo_transito(moneda, minutos, cfg)
     return neto if neto > 0 else None
 
 

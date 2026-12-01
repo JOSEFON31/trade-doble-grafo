@@ -125,7 +125,7 @@ def _avanzar(p: Pendiente, inst: Instantanea, cfg: Config, precio: dict) -> bool
                 p.log.append(f"sin libro para {s['mercado']}")
                 return None
             a = Arista(tuple(s["origen"]), tuple(s["destino"]), s["tipo"], l, 1.0)
-        nueva = aplicar_arista(a, p.cantidad, precio, cfg)
+        nueva = aplicar_arista(a, p.cantidad, precio, cfg, con_riesgo=False)
         if nueva is None:
             p.log.append(f"sin profundidad en {a.describir()}")
             return None
