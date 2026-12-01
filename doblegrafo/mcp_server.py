@@ -338,6 +338,27 @@ def lanzar_backtest(estrategia: str, parametros: dict | None = None, simbolos: l
                                    "el paper trading cuentan como evidencia."}
 
 
+@mcp.tool()
+def escanear_arbitraje(exchanges: list[str] | None = None, monedas: list[str] | None = None,
+                       monto_usd: float = 100.0, modo: Literal["transferencias", "inventario", "triangular"] = "transferencias",
+                       excluir_restringidos: bool = False) -> dict:
+    """Busca ciclos de arbitraje en el grafo moneda x exchange con libros públicos en vivo (necesita ccxt).
+
+    Solo lectura: no envía órdenes. Las ganancias ya descuentan comisión taker, profundidad del libro,
+    retiros y riesgo de tránsito. Lo normal es que no haya nada rentable; dilo así, sin inflarlo.
+    """
+    from .arbitraje import Config, escanear
+    from .arbitraje_vivo import EXCHANGES_DEFECTO, MONEDAS_DEFECTO, Descargador
+    try:
+        d = Descargador(exchanges or EXCHANGES_DEFECTO.split(","),
+                        set(monedas or MONEDAS_DEFECTO.split(",")))
+    except SystemExit as e:
+        return {"error": str(e)}
+    cfg = Config(monto_usd=monto_usd, inventario=modo == "inventario", transferencias=modo != "triangular",
+                 excluir_restringidos=excluir_restringidos)
+    return escanear(d.instantanea(), cfg)
+
+
 def main() -> None:
     mcp.run()
 
