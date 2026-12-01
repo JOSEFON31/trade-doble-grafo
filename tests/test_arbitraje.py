@@ -120,7 +120,7 @@ class ArbitrajeTest(unittest.TestCase):
 
     def test_papel_con_transferencia_espera_el_transito(self):
         base = mercado_justo(ts=0)
-        base.libros = [l for l in base.libros if not (l.exchange == "b" and l.base == "BTC")]
+        base.libros = [l for l in base.libros if l.exchange == "a" or l.base == "USDT"]  # en b solo BTC/USDT
         base.libros.append(L("b", "BTC", "USDT", 63000, 63010, 10))  # 5 % de prima: alcanza con transferencia
         cfg = Config(monto_usd=1000)
         papel = Papel(cfg, capital_usd=1000, latencia_seg=1)
