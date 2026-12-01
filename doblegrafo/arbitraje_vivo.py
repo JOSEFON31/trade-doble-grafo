@@ -312,11 +312,11 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--guardar", help="guardar instantáneas en este JSONL")
     ap.add_argument("--historial", default="arbitraje_historial.csv")
     ap.add_argument("--json", action="store_true")
-    a = ap.parse_args(argv)
-    try:  # acentos bien en la consola de Windows
+    try:  # acentos bien en la consola de Windows (también en --help)
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):
         pass
+    a = ap.parse_args(argv)
     cfg = _config(a)
 
     if a.accion == "repetir":

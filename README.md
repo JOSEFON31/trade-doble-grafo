@@ -156,7 +156,7 @@ Claude también puede usarlo con la herramienta MCP `escanear_arbitraje` (solo l
 
 ### Años pasados (`trader-arbitraje-historico`)
 
-Los libros de órdenes históricos casi nunca son gratis, así que la simulación histórica usa velas de 1 minuto de la misma moneda en varios exchanges (Binance, Coinbase, Bitstamp, Bitfinex, Kraken, Upbit), las pasa a USD (KRW con el tipo de cambio oficial diario) y simula el modo inventario minuto a minuto: comisión en las dos patas, rebalanceo amortizado y tamaño máximo del 1 % del volumen del minuto. Es una **cota optimista** (cierres de vela, no precios ejecutables; relojes desfasados hasta un minuto; sin profundidad), y Corea se mide como prima aparte pero no se opera salvo `--con-corea`.
+Los libros de órdenes históricos casi nunca son gratis, así que la simulación histórica usa velas de 1 minuto de la misma moneda en varios exchanges (Binance, Coinbase, Bitstamp, Bitfinex, Kraken, Upbit), las pasa a USD (KRW con el tipo de cambio oficial diario) y simula el modo inventario minuto a minuto con saldos reales: 10 000 USD repartidos entre los exchanges (mitad en dólares, mitad en la moneda), una operación por minuto, comisión en las dos patas y tamaño máximo del 1 % del volumen del minuto. Cuando un saldo se agota hay que rebalancear (cada 6 h): la moneda viaja con su comisión de retiro y los dólares tardan 10 min si son USDT o un día si son un giro bancario en USD. La ganancia se mide contra quedarse quieto con el mismo inventario, así que no cuenta lo que la moneda subió o bajó. Además del resultado general se da `solo_usd` (sin mezclar USDT con USD). Es una **cota optimista** (cierres de vela, no precios ejecutables; relojes desfasados hasta un minuto; sin profundidad), y Corea se mide como prima aparte pero no se opera salvo `--con-corea`.
 
 ```bash
 trader-arbitraje-historico --moneda BTC --desde 2017-12-15 --dias 7
@@ -169,7 +169,7 @@ trader-arbitraje-historico --moneda ETH --desde 2026-11-01 --dias 7 --con-corea
 python -m unittest discover -s tests -v
 ```
 
-51 pruebas: doble grafo, servidor MCP de punta a punta, gestor de riesgo, paper trading y simulador (sin datos del futuro, determinismo, límites de riesgo respetados, ventanas walk-forward sin solapes, holdout excluido, Sharpe deflactado más exigente con más pruebas, CLI) y arbitraje (recorrido del libro, Bellman-Ford, triangular, entre exchanges, modo inventario, restringidos, paper con libros posteriores y con tránsito).
+52 pruebas: doble grafo, servidor MCP de punta a punta, gestor de riesgo, paper trading y simulador (sin datos del futuro, determinismo, límites de riesgo respetados, ventanas walk-forward sin solapes, holdout excluido, Sharpe deflactado más exigente con más pruebas, CLI) y arbitraje (recorrido del libro, Bellman-Ford, triangular, entre exchanges, modo inventario, restringidos, paper con libros posteriores y con tránsito).
 
 ## Siguiente paso
 

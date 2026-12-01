@@ -13,16 +13,24 @@ class HistoricoTest(unittest.TestCase):
     def test_sin_diferencial_no_gana(self):
         usd = {"a": serie([100] * 10), "b": serie([100.05] * 10)}
         r = simular(usd, comision=0.001, rebalanceo=0.0005, pct_volumen=0.01, capital=1000)
-        self.assertEqual(r["minutos_con_ganancia"], 0)
-        self.assertEqual(r["ganancia_usd"], 0)
+        self.assertEqual(r["operaciones"], 0)
+        self.assertAlmostEqual(r["ganancia_usd"], 0, places=6)
 
     def test_diferencial_grande_gana_limitado_por_volumen(self):
         usd = {"a": serie([100] * 10, vol=100), "b": serie([102] * 10, vol=100)}
         r = simular(usd, comision=0.001, rebalanceo=0.0005, pct_volumen=0.01, capital=1000)
-        self.assertEqual(r["minutos_con_ganancia"], 10)
-        # tamaño = 1 % de 100 * 100 USD = 100 USD; neto = 2 % - 0,25 % = 1,75 %
-        self.assertAlmostEqual(r["ganancia_usd"], 10 * 100 * (0.02 - 0.0025), places=2)
+        self.assertEqual(r["operaciones"], 10)  # una por minuto, no una por par
+        # 100 USD por operación (1 % del volumen), 2 % de diferencia menos 0,2 % de comisiones
+        self.assertGreater(r["ganancia_usd"], 10 * 100 * 0.015)
+        self.assertLess(r["ganancia_usd"], 10 * 100 * 0.02)
         self.assertIn("a->b", r["por_par"])
+
+    def test_el_saldo_se_agota_sin_rebalanceo(self):
+        # 1.000 USD en total: 250 USD en efectivo en "a"; con 100 USD por operación caben 2.
+        usd = {"a": serie([100] * 30, vol=1000), "b": serie([103] * 30, vol=1000)}
+        r = simular(usd, 0.001, 0.0005, 0.001, 1000, capital_total=1000, lote_horas=100)
+        self.assertLessEqual(r["operaciones"], 3)
+        self.assertGreater(r["minutos_sin_saldo"], 20)
 
     def test_krw_y_prima(self):
         series = {"a": serie([100] * 3), "k": serie([110_000] * 3)}

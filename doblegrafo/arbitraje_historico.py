@@ -4,9 +4,10 @@ Los libros de órdenes históricos casi nunca son públicos ni gratis. Esto usa 
 que sí lo es: velas de 1 minuto (ccxt `fetch_ohlcv`) de la misma moneda en
 varios exchanges. Cada minuto compara precios (en USD) entre todos los pares de
 exchanges y simula el modo inventario (estilo Alameda): saldo ya colocado en
-ambos lados, compra en el barato y venta en el caro en el mismo minuto, con
-comisión taker en las dos patas, un costo de rebalanceo amortizado y un tope de
-tamaño como fracción del volumen del minuto.
+cada exchange, compra en el barato y venta en el caro en el mismo minuto, con
+comisión taker en las dos patas y un tope de tamaño como fracción del volumen
+del minuto. Los saldos se gastan de verdad: cuando se agotan hay que rebalancear,
+y la moneda y los dólares tardan en llegar (un giro bancario en USD, un día).
 
 Es una cota OPTIMISTA, y el informe lo dice:
 * el cierre de la vela no es un precio ejecutable (falta el spread bid/ask);
@@ -15,13 +16,12 @@ Es una cota OPTIMISTA, y el informe lo dice:
 Si aun así sale poco, en la realidad sale menos.
 
 USDT se toma como 1 USD (en 2017-18 llegó a desviarse varios %; ese diferencial
-no se captura sin convertir USDT↔USD). KRW se convierte con el tipo de cambio
+no se captura sin convertir USDT<->USD). KRW se convierte con el tipo de cambio
 oficial diario (Yahoo, KRW=X) o con --krw-usd fijo.
 
 Ejemplos:
     trader-arbitraje-historico --moneda BTC --desde 2017-12-15 --dias 7
-    trader-arbitraje-historico --moneda BTC --desde 2026-11-01 --dias 7 \\
-        --fuentes binance:USDT,coinbase:USD,bitstamp:USD,bitfinex:USD,upbit:KRW
+    trader-arbitraje-historico --moneda ETH --desde 2026-11-01 --dias 7 --con-corea --capital-total 50000
 """
 from __future__ import annotations
 
@@ -36,7 +36,9 @@ from datetime import datetime, timedelta, timezone
 from itertools import permutations
 from pathlib import Path
 
-FUENTES_DEFECTO = "binance:USDT,coinbase:USD,bitstamp:USD,bitfinex:USD,kraken:USD,upbit:KRW"
+FUENTES_DEFECTO = "binance:USDT,coinbase:USD,bitstamp:USD,bitfinex:USD,upbit:KRW"  # kraken solo da ~720 velas
+# Velas por petición que de verdad devuelve cada exchange (si se pide más, algunos saltan huecos).
+LIMITE_VELAS = {"upbit": 200, "coinbase": 300, "bithumb": 200, "okx": 100, "kucoin": 1500}
 MINUTO_MS = 60_000
 
 
@@ -44,7 +46,8 @@ MINUTO_MS = 60_000
 
 def descargar_velas(exchange: str, simbolo: str, desde_ms: int, hasta_ms: int, cache: Path) -> dict[int, tuple[float, float]]:
     """{minuto_ms: (cierre, volumen_base)}. Guarda en CSV para no volver a bajar."""
-    ruta = cache / f"{exchange}_{simbolo.replace('/', '-')}_{desde_ms}_{hasta_ms}.csv"
+    lim = LIMITE_VELAS.get(exchange, 1000)
+    ruta = cache / f"{exchange}_{simbolo.replace('/', '-')}_{desde_ms}_{hasta_ms}_l{lim}.csv"
     if ruta.exists():
         with ruta.open(encoding="utf-8") as f:
             return {int(r[0]): (float(r[1]), float(r[2])) for r in csv.reader(f)}
@@ -57,13 +60,13 @@ def descargar_velas(exchange: str, simbolo: str, desde_ms: int, hasta_ms: int, c
     t = desde_ms
     vacias = 0
     while t < hasta_ms:
-        velas = ex.fetch_ohlcv(simbolo, "1m", since=t, limit=1000)
+        velas = ex.fetch_ohlcv(simbolo, "1m", since=t, limit=lim)
         velas = [v for v in velas if desde_ms <= v[0] < hasta_ms]
         if not velas:
             vacias += 1
             if vacias >= 3:
                 break  # el exchange no da historia tan antigua (p. ej. kraken: solo 720 velas)
-            t += 1000 * MINUTO_MS
+            t += lim * MINUTO_MS
             continue
         vacias = 0
         for v in velas:
@@ -126,47 +129,128 @@ def a_usd(series: dict[str, dict[int, tuple[float, float]]], quotes: dict[str, s
 
 
 def simular(usd: dict[str, dict[int, tuple[float, float]]], comision: float, rebalanceo: float,
-            pct_volumen: float, capital: float, excluir_de_inventario: set[str] = frozenset()) -> dict:
-    """Modo inventario, una operación por par de exchanges y minuto."""
+            pct_volumen: float, capital: float, quotes: dict[str, str] | None = None,
+            capital_total: float = 10_000.0, lote_horas: float = 6.0, moneda: str = "BTC") -> dict:
+    """Modo inventario con saldos reales, una operación por minuto (el mejor par).
+
+    Cada exchange empieza con capital_total/n, mitad en USD y mitad en la moneda. Comprar en `a`
+    gasta USD de `a`; vender en `b` gasta moneda de `b`. Si se acaban, no se opera. Cada
+    `lote_horas` se rebalancea: la moneda viaja con su comisión fija y su tiempo de red, y los USD
+    tardan según su tipo (USDT ~10 min y 1 USD; USD fiat por banco ~1 día, `rebalanceo` + 15 USD).
+    La ganancia se mide contra quedarse quieto con el mismo inventario inicial (al precio final),
+    así que no cuenta lo que la moneda subió o bajó.
+    """
+    from .arbitraje import RETIROS_DEFECTO
+    quotes = quotes or {}
     exs = sorted(usd)
     minutos = sorted(set().union(*[set(v) for v in usd.values()])) if usd else []
-    costo = 2 * comision + rebalanceo
-    por_par: dict[str, dict] = {}
+    vacio = {"exchanges": exs, "minutos": len(minutos), "operaciones": 0, "ganancia_usd": 0.0}
+    if len(exs) < 2 or not minutos:
+        return vacio
+    fija_coin, min_coin = RETIROS_DEFECTO.get(moneda, (0.0, 30))
+    p0 = statistics.median(usd[e][minutos[0]][0] for e in exs if minutos[0] in usd[e]) \
+        if any(minutos[0] in usd[e] for e in exs) else statistics.median(next(iter(v.values()))[0] for v in usd.values())
+    por_ex = capital_total / len(exs)
+    cash = {e: por_ex / 2 for e in exs}
+    coin = {e: por_ex / 2 / p0 for e in exs}
+    init_cash, init_coin = sum(cash.values()), sum(coin.values())
+    transito: list[tuple[int, str, str, float]] = []  # (llega_ms, exchange, "cash"|"coin", cantidad)
+    costos_rebal = 0.0
+    ultimo_precio = {e: p0 for e in exs}
     diferenciales: list[float] = []
-    total, ops = 0.0, 0
+    por_par: dict[str, dict] = {}
+    ops, bloqueado, bruto = 0, 0, 0.0
+    lote_ms = int(lote_horas * 3_600_000)
+    prox_rebal = minutos[0] + lote_ms
+
+    def rebalancear(t: int) -> None:
+        nonlocal costos_rebal
+        pm = statistics.median(ultimo_precio.values())
+        for tipo, saldo in (("coin", coin), ("cash", cash)):
+            meta = sum(saldo.values()) / len(exs)
+            sobran = sorted(((saldo[e] - meta, e) for e in exs if saldo[e] > meta * 1.2), reverse=True)
+            faltan = sorted(((meta - saldo[e], e) for e in exs if saldo[e] < meta * 0.8), reverse=True)
+            for (exc, origen), (falta, destino) in zip(sobran, faltan):
+                q = min(exc, falta)
+                if tipo == "coin":
+                    costo_u, demora = fija_coin, min_coin
+                    if q * pm < 50 or q <= costo_u:
+                        continue
+                    llega = q - costo_u
+                    costos_rebal += costo_u * pm
+                else:
+                    fiat = quotes.get(origen) == "USD" or quotes.get(destino) == "USD"
+                    costo_u = q * rebalanceo + (15.0 if fiat else 1.0)
+                    demora = 1440 if fiat else 10
+                    if q < 50 or q <= costo_u:
+                        continue
+                    llega = q - costo_u
+                    costos_rebal += costo_u
+                saldo[origen] -= q
+                transito.append((t + int(demora * MINUTO_MS), destino, tipo, llega))
+
     for t in minutos:
+        for item in [x for x in transito if x[0] <= t]:
+            transito.remove(item)
+            (coin if item[2] == "coin" else cash)[item[1]] += item[3]
+        if t >= prox_rebal:
+            rebalancear(t)
+            prox_rebal = t + lote_ms
         presentes = [e for e in exs if t in usd[e]]
-        for a, b in permutations(presentes, 2):  # comprar en a, vender en b
-            pa, va = usd[a][t]
-            pb, vb = usd[b][t]
-            dif = pb / pa - 1
-            if a < b:
-                diferenciales.append(abs(dif))
-            neto = dif - costo
-            if neto <= 0 or a in excluir_de_inventario or b in excluir_de_inventario:
-                continue
-            tam = min(capital, pct_volumen * min(va * pa, vb * pb))
-            if tam < 1:
-                continue
-            g = tam * neto
-            k = f"{a}->{b}"
-            s = por_par.setdefault(k, {"minutos": 0, "ganancia_usd": 0.0, "max_dif_pct": 0.0})
-            s["minutos"] += 1
-            s["ganancia_usd"] += g
-            s["max_dif_pct"] = max(s["max_dif_pct"], dif * 100)
-            total += g
-            ops += 1
-    dias = (minutos[-1] - minutos[0]) / 86_400_000 + 1 / 1440 if minutos else 0
+        for e in presentes:
+            ultimo_precio[e] = usd[e][t][0]
+        mejor = None
+        for i, a in enumerate(presentes):
+            for b in presentes:
+                if a == b:
+                    continue
+                pa, va = usd[a][t]
+                pb, vb = usd[b][t]
+                dif = pb / pa - 1
+                if a < b:
+                    diferenciales.append(abs(dif))
+                neto = dif - 2 * comision
+                if neto > 0 and (mejor is None or neto > mejor[0]):
+                    mejor = (neto, a, b, pa, pb, min(va * pa, vb * pb))
+        if not mejor:
+            continue
+        neto, a, b, pa, pb, vol_usd = mejor
+        tam = min(capital, pct_volumen * vol_usd, cash[a], coin[b] * pb)
+        if tam < 10:
+            bloqueado += 1
+            continue
+        q = tam / pa
+        cash[a] -= tam
+        coin[a] += q * (1 - comision)
+        coin[b] -= q
+        cash[b] += q * pb * (1 - comision)
+        g = q * pb * (1 - comision) - tam - q * comision * pa
+        bruto += g
+        ops += 1
+        k = f"{a}->{b}"
+        s_ = por_par.setdefault(k, {"operaciones": 0, "ganancia_usd": 0.0})
+        s_["operaciones"] += 1
+        s_["ganancia_usd"] += g
+
+    p_fin = statistics.median(ultimo_precio.values())
+    cash_tr = sum(x[3] for x in transito if x[2] == "cash")
+    coin_tr = sum(x[3] for x in transito if x[2] == "coin")
+    final = sum(cash.values()) + cash_tr + (sum(coin.values()) + coin_tr) * p_fin
+    quieto = init_cash + init_coin * p_fin
+    dias = (minutos[-1] - minutos[0]) / 86_400_000 + 1 / 1440
     d = sorted(diferenciales)
-    q = (lambda p: round(d[min(len(d) - 1, int(p * len(d)))] * 1e4, 2)) if d else (lambda p: None)
+    q_ = (lambda p: round(d[min(len(d) - 1, int(p * len(d)))] * 1e4, 2)) if d else (lambda p: None)
+    ganancia = final - quieto
     return {
         "exchanges": exs, "minutos": len(minutos), "dias": round(dias, 2),
-        "costo_ida_vuelta_bps": round(costo * 1e4, 1),
-        "diferencial_bps": {"mediana": q(0.5), "p90": q(0.9), "p99": q(0.99), "max": q(1.0)},
-        "minutos_con_ganancia": ops, "ganancia_usd": round(total, 2),
-        "ganancia_por_dia_usd": round(total / dias, 2) if dias else 0.0,
-        "por_par": {k: {**v, "ganancia_usd": round(v["ganancia_usd"], 2), "max_dif_pct": round(v["max_dif_pct"], 2)}
-                    for k, v in sorted(por_par.items(), key=lambda x: -x[1]["ganancia_usd"])[:8]},
+        "capital_total_usd": capital_total,
+        "diferencial_bps": {"mediana": q_(0.5), "p90": q_(0.9), "p99": q_(0.99), "max": q_(1.0)},
+        "operaciones": ops, "minutos_sin_saldo": bloqueado,
+        "ganancia_operaciones_usd": round(bruto, 2), "costos_rebalanceo_usd": round(costos_rebal, 2),
+        "ganancia_usd": round(ganancia, 2), "ganancia_por_dia_usd": round(ganancia / dias, 2),
+        "rendimiento_pct": round(ganancia / quieto * 100, 2),
+        "por_par": {k: {"operaciones": v["operaciones"], "ganancia_usd": round(v["ganancia_usd"], 2)}
+                    for k, v in sorted(por_par.items(), key=lambda x: -x[1]["ganancia_usd"])[:6]},
     }
 
 
@@ -199,16 +283,19 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--rebalanceo", type=float, default=5.0, help="bps amortizados por operación")
     ap.add_argument("--pct-volumen", type=float, default=0.01, help="tope de tamaño: fracción del volumen del minuto")
     ap.add_argument("--capital", type=float, default=1000.0, help="tamaño máximo por operación en USD")
+    ap.add_argument("--capital-total", type=float, default=10000.0,
+                    help="inventario total repartido entre exchanges (mitad USD, mitad moneda)")
+    ap.add_argument("--lote-horas", type=float, default=6.0, help="cada cuántas horas se rebalancea")
     ap.add_argument("--krw-usd", type=float, help="KRW por USD fijo (si no, Yahoo diario)")
     ap.add_argument("--con-corea", action="store_true",
                     help="permitir operar exchanges coreanos en la simulación (exigen cuenta bancaria coreana)")
     ap.add_argument("--cache", default="velas_cache")
     ap.add_argument("--json", help="guardar el resultado en este archivo")
-    a = ap.parse_args(argv)
-    try:
+    try:  # acentos bien en la consola de Windows (también en --help)
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):
         pass
+    a = ap.parse_args(argv)
 
     desde = datetime.strptime(a.desde, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     hasta = desde + timedelta(days=a.dias)
@@ -232,19 +319,27 @@ def main(argv: list[str] | None = None) -> None:
     krw = fx_krw_diario(desde, hasta) if "KRW" in quotes.values() and not a.krw_usd else {}
     usd = a_usd(series, quotes, krw, a.krw_usd)
     coreanos = {e for e, q in quotes.items() if q == "KRW"}
-    excl = set() if a.con_corea else coreanos
+
+    def sim(exs: set[str]) -> dict:
+        return simular({e: usd[e] for e in exs}, a.comision, a.rebalanceo / 1e4, a.pct_volumen, a.capital,
+                       quotes, a.capital_total, a.lote_horas, a.moneda)
+
+    no_kr = {e for e in usd if e not in coreanos}
     res = {
         "moneda": a.moneda, "desde": a.desde, "dias": a.dias,
         "supuestos": {"comision_por_pata": a.comision, "rebalanceo_bps": a.rebalanceo,
-                      "pct_volumen": a.pct_volumen, "capital_por_operacion_usd": a.capital,
+                      "pct_volumen": a.pct_volumen, "max_por_operacion_usd": a.capital,
+                      "capital_total_usd": a.capital_total, "rebalanceo_cada_horas": a.lote_horas,
                       "usdt_es_usd": True, "corea_operable": a.con_corea},
-        "sin_corea": simular({e: s for e, s in usd.items() if e not in coreanos},
-                             a.comision, a.rebalanceo / 1e4, a.pct_volumen, a.capital),
-        "primas_corea": {e: prima(usd, e, [o for o in usd if o not in coreanos]) for e in coreanos},
-        "avisos": avisos + ["Cota optimista: cierres de vela, no precios ejecutables; sin spread ni profundidad."],
+        "sin_corea": sim(no_kr),
+        # Sin mezclar USDT con USD: el diferencial USDT/USD no es arbitraje capturable con este método.
+        "solo_usd": sim({e for e in no_kr if quotes[e] == "USD"}),
+        "primas_corea": {e: prima(usd, e, sorted(no_kr)) for e in coreanos},
+        "avisos": avisos + ["Cota optimista: cierres de vela, no precios ejecutables; sin spread ni profundidad.",
+                            "Bitfinex 2017-18 cotizaba con prima por problemas para retirar USD: no era capturable."],
     }
     if coreanos and a.con_corea:
-        res["con_corea"] = simular(usd, a.comision, a.rebalanceo / 1e4, a.pct_volumen, a.capital)
+        res["con_corea"] = sim(set(usd))
     texto = json.dumps(res, indent=2, ensure_ascii=False)
     print(texto)
     if a.json:
