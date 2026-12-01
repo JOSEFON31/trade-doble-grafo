@@ -24,7 +24,7 @@ from pathlib import Path
 
 from .arbitraje import (Arista, Config, Instantanea, Libro, aplicar_arista, construir_grafo, escanear,
                         precios_usd, _clave_ciclo, ciclos_cortos, ciclos_negativos_bellman_ford,
-                        _rotar_a_estable, evaluar)
+                        _rotar_a_estable, evaluar, mas_cercanos)
 
 EXCHANGES_DEFECTO = "binance,kraken,okx,bybit,kucoin,gateio"
 MONEDAS_DEFECTO = "BTC,ETH,SOL,XRP,LTC,DOGE,ADA,TRX,USDT,USDC,EUR,USD"
@@ -150,11 +150,18 @@ class Papel:
                       "fallidas": 0, "esperado_usd": 0.0, "realizado_usd": 0.0}
         self.mejores_bps: list[float] = []
 
+    def _escribir_escaneo(self, fila: dict) -> None:
+        if self.historial:
+            self._csv(self.historial.with_name(self.historial.stem + "_escaneos.csv"), fila)
+
     def _escribir(self, fila: dict) -> None:
-        if not self.historial:
-            return
-        nuevo = not self.historial.exists()
-        with self.historial.open("a", newline="", encoding="utf-8") as f:
+        if self.historial:
+            self._csv(self.historial, fila)
+
+    @staticmethod
+    def _csv(ruta: Path, fila: dict) -> None:
+        nuevo = not ruta.exists()
+        with ruta.open("a", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=list(fila))
             if nuevo:
                 w.writeheader()
@@ -168,9 +175,18 @@ class Papel:
             ciclos.setdefault(_clave_ciclo(c), _rotar_a_estable(c))
         ops = sorted(((evaluar(c, precio, self.cfg), c) for c in ciclos.values()),
                      key=lambda x: x[0].mejor_usd, reverse=True)
-        mejor = ops[0][0].mejor_bps if ops else None
-        if mejor is not None:
-            self.mejores_bps.append(mejor)
+        if ops and ops[0][0].mejor_usd > 0:
+            ref = ops[0][0]
+        else:
+            cerca = mas_cercanos(nodos, aristas, precio, self.cfg, n=1)
+            ref = cerca[0] if cerca else None
+        if ref is not None:
+            self.mejores_bps.append(ref.mejor_bps if ref.mejor_usd > 0 else ref.bruto_bps)
+        self._escribir_escaneo({"hora": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(inst.ts)),
+                                "libros": len(inst.libros),
+                                "mejor_bps": "" if ref is None else round(self.mejores_bps[-1], 2),
+                                "rentable": bool(ops and ops[0][0].mejor_usd > self.umbral),
+                                "ciclo": "" if ref is None else " | ".join(ref.pasos)})
         if not ops or ops[0][0].mejor_usd <= self.umbral:
             return None
         self.stats["con_oportunidad"] += 1
@@ -297,6 +313,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--historial", default="arbitraje_historial.csv")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+    try:  # acentos bien en la consola de Windows
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
     cfg = _config(a)
 
     if a.accion == "repetir":
@@ -333,7 +353,10 @@ def main(argv: list[str] | None = None) -> None:
         while time.time() < fin:
             t = time.time()
             inst = guardar(d.instantanea())
-            print(f"[{time.strftime('%H:%M:%S')}] {len(inst.libros)} libros en {inst.ts - t:.1f}s", flush=True)
+            dur = inst.ts - t
+            aviso = (f" (más lento que --cada {a.cada:g}s: reduce --exchanges o --monedas)"
+                     if dur > a.cada else "")
+            print(f"[{time.strftime('%H:%M:%S')}] {len(inst.libros)} libros en {dur:.1f}s{aviso}", flush=True)
             yield inst
             time.sleep(max(0.0, a.cada - (time.time() - t)))
 

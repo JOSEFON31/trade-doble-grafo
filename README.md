@@ -143,10 +143,12 @@ trader-arbitraje repetir inst.jsonl --inventario                                
 
 Cómo evita engañarse:
 
-- **Ejecución con libros posteriores:** en `papel`, la oportunidad se detecta en una instantánea pero se ejecuta con libros bajados *después* de decidir (latencia configurable). Si había una transferencia, los pasos siguientes esperan su tiempo de tránsito y usan los libros de ese momento. El CSV `arbitraje_historial.csv` guarda lo esperado y lo realizado lado a lado.
+- **Ejecución con libros posteriores:** en `papel`, la oportunidad se detecta en una instantánea pero se ejecuta con libros bajados *después* de decidir (latencia configurable). Si había una transferencia, los pasos siguientes esperan su tiempo de tránsito y usan los libros de ese momento. El CSV `arbitraje_historial.csv` guarda lo esperado y lo realizado lado a lado, y `arbitraje_historial_escaneos.csv` guarda, por cada instantánea, el mejor ciclo no trivial y cuántos bps le faltaron o sobraron.
 - **Instantáneas no simultáneas:** cada exchange se baja en paralelo, pero aun así hay segundos de diferencia; eso crea oportunidades fantasma, y por eso cuenta lo realizado, no lo detectado.
 - **Restricciones legales visibles:** los exchanges coreanos o japoneses (el "kimchi premium") salen marcados: exigen cuenta bancaria local con nombre real, y el diferencial existe precisamente porque el capital no entra y sale libremente. Usa `--sin-restringidos` para quitarlos. El fiat nunca se transfiere entre exchanges en el grafo.
 - **Costos aproximados:** comisiones de retiro y minutos de tránsito son valores típicos (`RETIROS_DEFECTO`); ajústalos con `--retiros mis_retiros.json`. La comisión taker viene de ccxt (la de nivel base, sin descuentos).
+
+Primera medición (1 dic 2026, PC de Juan; binance, bybit, gateio, kraken, kucoin, okx y upbit; 211 libros): **cero ciclos rentables tras costos** en los cuatro modos (transferencias, inventario, triangular y Corea), y 0 operaciones en 20 minutos de paper con 1.000 USD. La prima de Corea era ~+1,3 % contra el dólar oficial, pero el USDT también costaba +1,24 % en Upbit: casi toda la prima es la del propio dólar y no se captura sin sacar wones de Corea. Leer los 211 libros tarda ~60 s por vuelta desde un PC doméstico.
 
 Qué esperar: en exchanges grandes y líquidos los ciclos rentables tras costos son raros, pequeños (pocos bps) y duran menos que la latencia de un PC doméstico. Esta herramienta sirve para medirlo con honestidad antes de pensar en arriesgar algo. No envía órdenes.
 
@@ -158,7 +160,7 @@ Claude también puede usarlo con la herramienta MCP `escanear_arbitraje` (solo l
 python -m unittest discover -s tests -v
 ```
 
-47 pruebas: doble grafo, servidor MCP de punta a punta, gestor de riesgo, paper trading y simulador (sin datos del futuro, determinismo, límites de riesgo respetados, ventanas walk-forward sin solapes, holdout excluido, Sharpe deflactado más exigente con más pruebas, CLI) y arbitraje (recorrido del libro, Bellman-Ford, triangular, entre exchanges, modo inventario, restringidos, paper con libros posteriores y con tránsito).
+48 pruebas: doble grafo, servidor MCP de punta a punta, gestor de riesgo, paper trading y simulador (sin datos del futuro, determinismo, límites de riesgo respetados, ventanas walk-forward sin solapes, holdout excluido, Sharpe deflactado más exigente con más pruebas, CLI) y arbitraje (recorrido del libro, Bellman-Ford, triangular, entre exchanges, modo inventario, restringidos, paper con libros posteriores y con tránsito).
 
 ## Siguiente paso
 

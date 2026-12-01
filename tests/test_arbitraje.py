@@ -140,3 +140,13 @@ class ArbitrajeTest(unittest.TestCase):
             main(["repetir", str(f), "--historial", str(tmp_path / "h.csv")])
         out = json.loads(buf.getvalue())
         assert out["instantaneas"] == 2 and out["ejecutadas"] == 0
+        escaneos = (tmp_path / "h_escaneos.csv").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(escaneos), 3)  # cabecera + una fila por instantánea
+
+    def test_mas_cercanos_no_son_idas_y_vueltas(self):
+        res = escanear(mercado_justo(), Config(inventario=True))
+        cerca = res["mas_cercanas_sin_ganancia"]
+        self.assertTrue(cerca)
+        for o in cerca:
+            self.assertGreaterEqual(len(o["pasos"]), 3)
+            self.assertLess(o["bruto_bps"], 0)

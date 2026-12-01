@@ -414,6 +414,31 @@ def _rotar_a_estable(ciclo: list[Arista]) -> list[Arista]:
     return ciclo
 
 
+def es_trivial(ciclo: list[Arista]) -> bool:
+    """Ida y vuelta sin sentido: usa el mismo mercado dos veces o deshace una transferencia."""
+    mercados, transfer = set(), set()
+    for a in ciclo:
+        if a.libro is not None:
+            k = (a.libro.exchange, a.libro.base, a.libro.quote)
+            if k in mercados:
+                return True
+            mercados.add(k)
+        else:
+            k = (a.origen[1], frozenset((a.origen[0], a.destino[0])))
+            if k in transfer:
+                return True
+            transfer.add(k)
+    return False
+
+
+def mas_cercanos(nodos: list[Nodo], aristas: list[Arista], precio: dict[str, float], cfg: Config,
+                 n: int = 3, umbral: float = -0.01) -> list[Oportunidad]:
+    """Los `n` ciclos no triviales con mejor tasa bruta, aunque pierdan (hasta −100 bps por defecto)."""
+    casi = [c for c in ciclos_cortos(nodos, aristas, cfg.max_saltos, umbral=umbral) if not es_trivial(c)]
+    casi.sort(key=lambda c: sum(a.peso for a in c))
+    return [evaluar(_rotar_a_estable(c), precio, cfg) for c in casi[:n]]
+
+
 def escanear(inst: Instantanea, cfg: Config | None = None, top: int = 10) -> dict:
     """Busca arbitraje en una instantánea. Devuelve oportunidades y un resumen honesto."""
     cfg = cfg or Config()
@@ -428,9 +453,7 @@ def escanear(inst: Instantanea, cfg: Config | None = None, top: int = 10) -> dic
     rentables = [o for o in ops if o.mejor_usd > 0]
 
     # ¿Qué tan cerca estuvo lo mejor? Útil cuando no hay nada (lo normal).
-    casi = ciclos_cortos(nodos, aristas, min(cfg.max_saltos, 3), umbral=-0.003) if not ops else []
-    casi_ops = sorted((evaluar(_rotar_a_estable(c), precio, cfg) for c in casi),
-                      key=lambda o: o.bruto_bps, reverse=True)[:3]
+    casi_ops = [] if rentables else mas_cercanos(nodos, aristas, precio, cfg)
     return {
         "ts": inst.ts,
         "nodos": len(nodos), "aristas": len(aristas),
