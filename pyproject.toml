@@ -13,6 +13,7 @@ trader-mcp = "doblegrafo.mcp_server:main"
 trader-ejecutor = "doblegrafo.ejecutor:main"
 trader-backtest = "doblegrafo.simulador:main"
 trader-arbitraje = "doblegrafo.arbitraje_vivo:main"
+trader-arbitraje-historico = "doblegrafo.arbitraje_historico:main"
 
 [tool.setuptools]
 packages = ["doblegrafo"]

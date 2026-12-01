@@ -154,13 +154,22 @@ Qué esperar: en exchanges grandes y líquidos los ciclos rentables tras costos 
 
 Claude también puede usarlo con la herramienta MCP `escanear_arbitraje` (solo lectura).
 
+### Años pasados (`trader-arbitraje-historico`)
+
+Los libros de órdenes históricos casi nunca son gratis, así que la simulación histórica usa velas de 1 minuto de la misma moneda en varios exchanges (Binance, Coinbase, Bitstamp, Bitfinex, Kraken, Upbit), las pasa a USD (KRW con el tipo de cambio oficial diario) y simula el modo inventario minuto a minuto: comisión en las dos patas, rebalanceo amortizado y tamaño máximo del 1 % del volumen del minuto. Es una **cota optimista** (cierres de vela, no precios ejecutables; relojes desfasados hasta un minuto; sin profundidad), y Corea se mide como prima aparte pero no se opera salvo `--con-corea`.
+
+```bash
+trader-arbitraje-historico --moneda BTC --desde 2017-12-15 --dias 7
+trader-arbitraje-historico --moneda ETH --desde 2026-11-01 --dias 7 --con-corea
+```
+
 ## Pruebas
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-48 pruebas: doble grafo, servidor MCP de punta a punta, gestor de riesgo, paper trading y simulador (sin datos del futuro, determinismo, límites de riesgo respetados, ventanas walk-forward sin solapes, holdout excluido, Sharpe deflactado más exigente con más pruebas, CLI) y arbitraje (recorrido del libro, Bellman-Ford, triangular, entre exchanges, modo inventario, restringidos, paper con libros posteriores y con tránsito).
+51 pruebas: doble grafo, servidor MCP de punta a punta, gestor de riesgo, paper trading y simulador (sin datos del futuro, determinismo, límites de riesgo respetados, ventanas walk-forward sin solapes, holdout excluido, Sharpe deflactado más exigente con más pruebas, CLI) y arbitraje (recorrido del libro, Bellman-Ford, triangular, entre exchanges, modo inventario, restringidos, paper con libros posteriores y con tránsito).
 
 ## Siguiente paso
 
