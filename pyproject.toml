@@ -10,6 +10,7 @@ trader-mcp = "doblegrafo.mcp_server:main"
 trader-ejecutor = "doblegrafo.ejecutor:main"
 trader-backtest = "doblegrafo.simulador:main"
 trader-carry = "doblegrafo.carry:main"
+trader-carry-plus = "doblegrafo.carry_plus:main"
 
 [tool.setuptools]
 packages = ["doblegrafo"]
