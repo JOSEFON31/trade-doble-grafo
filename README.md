@@ -149,3 +149,19 @@ trader-carry --datos datos/carry --simbolos BTCUSDT ETHUSDT DOGEUSDT --desde-oos
 ```
 
 Criterio para quedarse con una señal: Sharpe fuera de muestra (2024 en adelante) mejor que la referencia, caída máxima menor, Sharpe deflactado alto, y luego 3 meses en paper.
+
+## Carry con palancas (`doblegrafo/carry_plus.py`)
+
+Prueba por separado y combinadas las palancas para subir el carry de funding:
+
+1. **Rotación cada 8 h** entre 10 monedas × Binance/Bybit hacia el mayor funding neto, cambiando solo si lo ganado en N días paga comisiones, deslizamiento y el tiempo de mover el capital entre exchanges.
+2. **Apalancamiento x1, x2, x3, x5** en cuenta unificada: con xL se piden (L-1)·capital en USDC y se paga su tasa; liquidación si en el máximo de 8 h el patrimonio ajustado (spot con haircut) cae bajo el mantenimiento, con penalización.
+3. **Colateral que rinde**: el USDC sin usar gana la tasa de Aave y la pata spot de ETH va en stETH (tasas históricas de DefiLlama o fijas si no hay datos).
+4. **Nodo de régimen**: CSV `day,dentro,ret`; el día que el nodo está dentro se usa su retorno y el carry se cierra.
+
+Los parámetros de la rotación salen de walk-forward (12 meses de entrenamiento, 3 de prueba); el apalancamiento no se optimiza.
+
+```
+trader-carry-plus --descargar --datos datos/carry8h
+trader-carry-plus --datos datos/carry8h --nodo nodo_diario.csv --informe resultados_carry_plus.md
+```
