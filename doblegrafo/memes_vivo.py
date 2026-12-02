@@ -254,7 +254,7 @@ class Bot:
                 info = self.info_cache.get(p.mint, {})
                 self.db.execute("INSERT OR REPLACE INTO vigilados VALUES (?,?,?,?,?,?,?,?)",
                                 (p.mint, p.pool, p.symbol, json.dumps(narrativas_de(p.symbol, p.name, info)),
-                                 p.liquidity_usd, p.volume_24h, "", int(time.time())))
+                                 p.liquidity_usd, p.volume_24h, "pocas velas (<80 h)", int(time.time())))
             self.db.commit()
         if not velas:
             self.evento("AVISO", "sin velas suficientes este ciclo")
