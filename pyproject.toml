@@ -10,6 +10,7 @@ trader-mcp = "doblegrafo.mcp_server:main"
 trader-ejecutor = "doblegrafo.ejecutor:main"
 trader-backtest = "doblegrafo.simulador:main"
 trader-memes = "doblegrafo.memes:main"
+trader-memes-torneo = "doblegrafo.memes_estrategias:main"
 
 [tool.setuptools]
 packages = ["doblegrafo"]

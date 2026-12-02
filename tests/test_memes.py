@@ -98,3 +98,20 @@ def test_universo_sin_acciones_ni_stables():
     assert not es_memecoin_candidato(mk("syrupUSDC"))
     assert not es_memecoin_candidato(mk("ZEC"))
     assert es_memecoin_candidato(mk("BONK")) and es_memecoin_candidato(mk("Fartcoin"))
+
+
+def test_salida_escalonada_y_montecarlo():
+    from doblegrafo.memes_estrategias import Salida, kelly, montecarlo, trade
+    m = _mercado(1)
+    tk = m.tokens[0]
+    n = len(tk.close)
+    tk.open = [1.0] * n; tk.close = [1.0] * n; tk.high = [1.0] * n; tk.low = [1.0] * n
+    for j in range(101, 110):  # sube a x5 y luego se desploma
+        tk.open[j] = tk.close[j] = tk.low[j] = tk.high[j] = 5.0
+    for j in range(110, n):
+        tk.open[j] = tk.close[j] = tk.low[j] = tk.high[j] = 0.5
+    r, _ = trade(tk, 99, 10.0, Salida("escalonada", 0, 0.3, 100, 0.3), Costos())
+    assert r > 1.5  # vendió tramos en x2 y x4 y el resto con trailing antes del desplome
+    assert kelly([-0.3, -0.3, 1.0]) > 0 and kelly([-0.1, -0.2]) == 0
+    mc = montecarlo([1.0, -0.5], 50, 1.0, reps=500)
+    assert 0 <= mc["p_x100"] <= 1 and mc["p_ruina90"] > 0.3
