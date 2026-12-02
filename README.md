@@ -136,3 +136,21 @@ Descargar históricos reales de un universo de ETFs, correr el walk-forward y, s
 ## Licencia
 
 ARTEX es AGPL-3.0. Aquí no se incluye código suyo, solo se reimplementó la estructura de datos de forma independiente.
+
+## Bot de memecoins en Solana con grafo (`trader-memes`, solo simulación)
+
+Grafo de tokens ↔ narrativas de meme (perros, gatos, ranas, IA, política, Elon, famosos, animales virales, cultura de internet, Solana) ↔ fuentes de atención (Reddit por token y por narrativa, Wikipedia, GDELT si responde) ↔ señales. La arista `señal → narrativa` lleva el **crédito**: retorno medio neto de costos de las compras que esa señal disparó en esa narrativa, aprendido solo con el tramo de entrenamiento y vuelto a medir fuera de muestra. Así se ve qué noticias o memes movieron el precio de verdad y cuáles no.
+
+```bash
+trader-memes descargar --dias 200 --max-tokens 120   # ~1–2 h (GeckoTerminal pide ~6 s por llamada), ~20–40 MB
+trader-memes backtest                                # entrena en el 60 % inicial y prueba en el 40 % final
+trader-memes recolectar --minutos 15                 # registra pools nuevos según nacen (universo sin sesgo)
+trader-memes completar --dias-min 2                  # baja velas de los recolectados, vivos o muertos
+trader-memes backtest --recolectados                 # backtest sobre ese universo
+```
+
+Datos en `~/.trader/memes` (cámbialo con `MEMES_DATOS`). Fuentes gratuitas sin clave: GeckoTerminal (velas por hora ~6–7 meses, por día ~1 año; info anti-rug), arctic-shift (Reddit histórico: se baja el subreddit completo y se cuentan menciones en local), Wikimedia pageviews y GDELT (a menudo vacío).
+
+Costos que se cobran siempre: 0,25 % de comisión del DEX por lado, impacto de un pool x·y=k (tamaño / (liquidez/2)), 0,5 % de slippage por latencia por lado, gaps en los stops y 0,10 USD de priority fee + Jito por transacción (`--fee-fijo`). Filtros anti-rug: mint y freeze authority revocadas, top 10 holders ≤ 50 %, creador ≤ 10 %, sin honeypot, liquidez mínima.
+
+**Límites (honestos):** el universo histórico son tokens vivos hoy (sesgo de supervivencia; la mayoría de memecoins muere o es rug pull), y los filtros anti-rug miran el estado actual del token. Por eso el informe compara contra entradas al azar en los mismos tokens y da la tasa de rug por operación que bastaría para borrar la ganancia. En datos de ruido puro (tests) la estrategia queda en el percentil ~0,5 del azar, como debe ser. Nada de esto ejecuta operaciones reales; tampoco hay bundling, sniping de lanzamientos ni nada que mueva el precio.
