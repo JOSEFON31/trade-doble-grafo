@@ -36,7 +36,8 @@ WIKI = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikip
 UA = "grafo-research/0.1"
 STABLE_OR_MAJOR = {"SOL", "WSOL", "USDC", "USDT", "JUP", "JTO", "PYTH", "RAY", "ORCA", "MSOL", "JITOSOL",
                    "BSOL", "WBTC", "CBBTC", "WETH", "ETH", "BTC", "USDS", "PYUSD", "EURC", "USD1", "INF",
-                   "HNT", "RENDER", "W", "KMNO", "DRIFT", "TNSR", "ZBTC", "SSOL", "JUPSOL", "USDE", "FDUSD"}
+                   "HNT", "RENDER", "W", "KMNO", "DRIFT", "TNSR", "ZBTC", "SSOL", "JUPSOL", "USDE", "FDUSD",
+                   "ZEC", "HYPE", "JLP", "XRP", "SUI", "BNB", "LINK", "GLDX", "USDG", "MET", "CLOUD"}
 # DEX donde viven los memecoins de Solana (ids de GeckoTerminal; se ignoran los que no existan)
 MEME_DEXES = ("pumpswap", "pump-fun", "raydium", "raydium-clmm", "raydium-cpmm", "meteora", "meteora-damm-v2",
               "meteora-dbc", "orca", "raydium-launchlab", "letsbonk-fun", "boop-fun", "moonshot", "bags-fm")
@@ -156,7 +157,12 @@ def parse_pool(item: dict, origen: str = "") -> Pool | None:
 
 
 def es_memecoin_candidato(p: Pool) -> bool:
-    return p.symbol.upper().lstrip("$") not in STABLE_OR_MAJOR
+    sym = p.symbol.lstrip("$")
+    if sym.upper() in STABLE_OR_MAJOR or "USD" in sym.upper():
+        return False  # stablecoins y mayores
+    if len(sym) >= 3 and sym.endswith("x") and sym[:-1].isupper():
+        return False  # acciones tokenizadas (NVDAx, TSLAx, AMZNx, ...)
+    return True
 
 
 def descargar_universo(http: Http, paginas: int = 10, dexes=MEME_DEXES, min_liq: float = 20_000) -> list[Pool]:
@@ -249,13 +255,21 @@ def descargar_reddit_sub(http: Http, sub: str, desde_ts: int, hasta_ts: int, max
     out: list[list] = []
     after = desde_ts
     for _ in range(max_paginas):
-        try:
-            j = http.get_json(ARCTIC, {"subreddit": sub, "after": after, "before": hasta_ts, "limit": 100,
-                                       "sort": "asc", "fields": "created_utc,title,score"})
-        except urllib.error.HTTPError as e:
-            print(f"    reddit {sub}: HTTP {e.code}")
-            break
-        data = (j or {}).get("data") or []
+        j = None
+        for intento in range(4):  # arctic-shift devuelve 422 "Timeout" de forma intermitente
+            try:
+                j = http.get_json(ARCTIC, {"subreddit": sub, "after": after, "before": hasta_ts, "limit": 100,
+                                           "sort": "asc", "fields": "created_utc,title,score"})
+                break
+            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
+                print(f"    reddit {sub}: {getattr(e, 'code', e)} (intento {intento + 1})")
+                time.sleep(5 * (intento + 1))
+        if j is None:  # la ventana sigue fallando: saltar 6 h en vez de abandonar el subreddit
+            after += 6 * 3600
+            if after >= hasta_ts:
+                break
+            continue
+        data = j.get("data") or []
         if not data:
             break
         for d in data:

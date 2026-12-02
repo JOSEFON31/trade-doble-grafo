@@ -89,3 +89,12 @@ def test_menciones_y_narrativas_reddit():
     assert menciones(posts, "BONK") == [2]
     rn = reddit_por_narrativa(posts)
     assert rn["ia"] == [4] and rn["gatos"] == [5]
+
+
+def test_universo_sin_acciones_ni_stables():
+    from doblegrafo.memes_datos import Pool, es_memecoin_candidato
+    mk = lambda s: Pool("p", "m", s, s, "raydium", None, 1e6, 1e6, 1e6)
+    assert not es_memecoin_candidato(mk("NVDAx"))
+    assert not es_memecoin_candidato(mk("syrupUSDC"))
+    assert not es_memecoin_candidato(mk("ZEC"))
+    assert es_memecoin_candidato(mk("BONK")) and es_memecoin_candidato(mk("Fartcoin"))

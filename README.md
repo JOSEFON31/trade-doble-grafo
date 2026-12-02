@@ -153,4 +153,6 @@ Datos en `~/.trader/memes` (cámbialo con `MEMES_DATOS`). Fuentes gratuitas sin 
 
 Costos que se cobran siempre: 0,25 % de comisión del DEX por lado, impacto de un pool x·y=k (tamaño / (liquidez/2)), 0,5 % de slippage por latencia por lado, gaps en los stops y 0,10 USD de priority fee + Jito por transacción (`--fee-fijo`). Filtros anti-rug: mint y freeze authority revocadas, top 10 holders ≤ 50 %, creador ≤ 10 %, sin honeypot, liquidez mínima.
 
+**Resultado (2026-12-02, detalle en `docs/resultados_memes.md`):** fuera de muestra no le gana al azar (percentil ~0,41 en los tres escenarios de fee); el +1.264 % dentro de muestra es sobreajuste.
+
 **Límites (honestos):** el universo histórico son tokens vivos hoy (sesgo de supervivencia; la mayoría de memecoins muere o es rug pull), y los filtros anti-rug miran el estado actual del token. Por eso el informe compara contra entradas al azar en los mismos tokens y da la tasa de rug por operación que bastaría para borrar la ganancia. En datos de ruido puro (tests) la estrategia queda en el percentil ~0,5 del azar, como debe ser. Nada de esto ejecuta operaciones reales; tampoco hay bundling, sniping de lanzamientos ni nada que mueva el precio.
