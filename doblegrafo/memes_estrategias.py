@@ -206,19 +206,20 @@ TAMAÑOS = (("10 %", 0.10, 5), ("25 %", 0.25, 4), ("50 %", 0.50, 2), ("todo dent
 
 def torneo(m: Mercado, frac_entreno: float = 0.6, capital: float = 150.0, cost: Costos | None = None,
            u: Umbrales | None = None, max_top10: float = 50.0, p_rug: float = 0.05, azar_reps: int = 100,
-           log=print) -> dict:
+           min_liq_hoy: float = 30_000, log=print) -> dict:
     cost = cost or Costos()
     u = u or Umbrales()
-    keep = [tk for tk in m.tokens if filtro_antirug(tk, max_top10=max_top10)[0]]
+    keep = [tk for tk in m.tokens if filtro_antirug(tk, max_top10=max_top10, min_liq_hoy=min_liq_hoy)[0]]
     m = Mercado(m.ts0, m.n, keep, m.gdelt, m.wiki, m.reddit_narr)
     corte = int(m.n * frac_entreno)
     g = Grafo(m)
     g.aprender_comovimiento(corte)
     # crédito del grafo combinado: solo entrenamiento (como en memes.experimento)
     from .memes import Salidas
-    g.aprender_credito(g.eventos(0, corte, u), Salidas(1.0, 0.3, 72), cost)
+    horizonte = max(s.horas for s in SALIDAS) + 1  # purga: el entrenamiento no ve velas de la prueba
+    g.aprender_credito(g.eventos(0, corte - 73, u), Salidas(1.0, 0.3, 72), cost)
     log(f"{len(m.tokens)} tokens; corte {time.strftime('%Y-%m-%d', time.gmtime(m.hora(corte)))}")
-    cand_tr = candidatos(g, 0, corte, u)
+    cand_tr = candidatos(g, 0, corte - horizonte, u)
     cand_te = candidatos(g, corte, m.n, u)
     dias_te = (m.n - corte) / 24
     filas = []
@@ -302,7 +303,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     carpeta = data_dir()
     r = torneo(cargar_mercado(carpeta, a.recolectados), capital=a.capital,
-               cost=Costos(fee_fijo_usd=a.fee_fijo), max_top10=a.max_top10, p_rug=a.p_rug)
+               cost=Costos(fee_fijo_usd=a.fee_fijo), max_top10=a.max_top10, p_rug=a.p_rug,
+               min_liq_hoy=0 if a.recolectados else 30_000)
     out = Path(a.salida) if a.salida else carpeta / "torneo_memes.json"
     out.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
     txt = informe(r)

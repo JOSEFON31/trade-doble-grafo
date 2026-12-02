@@ -467,8 +467,10 @@ def completar_recolectados(dias_min: float = 2, carpeta: Path | None = None, htt
     db = sqlite3.connect(carpeta / "recolector.db")
     db.executescript(RECOLECTOR_SCHEMA)
     lim = int(time.time() - dias_min * 86400)
-    filas = db.execute("SELECT mint, pool FROM nacimientos WHERE first_seen_ts <= ? ORDER BY first_seen_ts LIMIT ?",
-                       (lim, max_tokens)).fetchall()
+    todas = db.execute("SELECT mint, pool FROM nacimientos WHERE first_seen_ts <= ? ORDER BY first_seen_ts",
+                       (lim,)).fetchall()
+    # primero se descartan los ya completados, luego se aplica el límite (si no, siempre serían los mismos)
+    filas = [(a, b) for a, b in todas if not (carpeta / "velas_recolectados" / f"{b}.json.gz").exists()][:max_tokens]
     for mint, pool in filas:
         f = carpeta / "velas_recolectados" / f"{pool}.json.gz"
         if not f.exists():

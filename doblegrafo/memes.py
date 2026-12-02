@@ -581,14 +581,14 @@ REJILLA_SALIDAS = [Salidas(tp, sl, h) for tp in (0.3, 0.6, 1.0) for sl in (0.15,
 
 def experimento(m: Mercado, frac_entreno: float = 0.6, capital: float = 100.0, cost: Costos | None = None,
                 u: Umbrales | None = None, azar_reps: int = 200, semilla: int = 7,
-                aplicar_antirug: bool = True, log=print) -> dict:
+                aplicar_antirug: bool = True, min_liq_hoy: float = 30_000, log=print) -> dict:
     cost = cost or Costos()
     u = u or Umbrales()
     excluidos = {}
     if aplicar_antirug:
         keep = []
         for tk in m.tokens:
-            ok, motivo = filtro_antirug(tk)
+            ok, motivo = filtro_antirug(tk, min_liq_hoy=min_liq_hoy)
             if ok:
                 keep.append(tk)
             else:
@@ -599,7 +599,9 @@ def experimento(m: Mercado, frac_entreno: float = 0.6, capital: float = 100.0, c
     log(f"Tokens tras anti-rug: {len(m.tokens)} (excluidos {len(excluidos)}); horas {m.n}, "
         f"corte en {time.strftime('%Y-%m-%d', time.gmtime(m.hora(t_corte)))}")
     g.aprender_comovimiento(t_corte)
-    ev_tr = g.eventos(0, t_corte, u)
+    # purga: ningún trade de entrenamiento puede usar velas del tramo de prueba
+    horizonte = max(s.horas for s in REJILLA_SALIDAS) + 1
+    ev_tr = g.eventos(0, t_corte - horizonte, u)
     ev_te = g.eventos(t_corte, m.n, u)
     log(f"Eventos: entrenamiento {len(ev_tr)}, prueba {len(ev_te)}")
 
@@ -762,10 +764,10 @@ def main(argv=None) -> int:
         md.descargar_todo(a.dias, a.paginas, a.max_tokens, a.min_liq, not a.sin_reddit, not a.sin_noticias)
     elif a.cmd == "backtest":
         m = cargar_mercado(carpeta, a.recolectados)
-        if a.recolectados:  # en el universo sin sesgo la liquidez "hoy" no aplica; filtramos solo por authority
-            pass
         res = experimento(m, a.entreno, a.capital, Costos(fee_fijo_usd=a.fee_fijo, slip_extra=a.slip),
-                          aplicar_antirug=not a.sin_antirug)
+                          aplicar_antirug=not a.sin_antirug,
+                          # en el universo recolectado la liquidez "hoy" es una estimación: no se filtra por ella
+                          min_liq_hoy=0 if a.recolectados else 30_000)
         out = Path(a.salida) if a.salida else carpeta / "resultado_memes.json"
         out.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
         md_txt = informe_md(res)
