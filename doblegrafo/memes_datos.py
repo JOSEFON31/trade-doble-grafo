@@ -55,16 +55,19 @@ class Http:
         self.pause, self.retries, self.timeout = pause, retries, timeout
         self._last: dict[str, float] = {}
         self.calls = 0
+        import threading
+        self._lock = threading.Lock()  # el bot y el recolector comparten el límite de ritmo
 
     def get_json(self, url: str, params: dict | None = None, data: dict | None = None):
         if params:
             url = url + ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
         host = urllib.parse.urlparse(url).netloc
         for attempt in range(self.retries):
-            wait = self.pause - (time.time() - self._last.get(host, 0))
-            if wait > 0:
-                time.sleep(wait)
-            self._last[host] = time.time()
+            with self._lock:
+                wait = self.pause - (time.time() - self._last.get(host, 0))
+                if wait > 0:
+                    time.sleep(wait)
+                self._last[host] = time.time()
             body = json.dumps(data).encode() if data is not None else None
             req = urllib.request.Request(url, data=body, headers={"User-Agent": UA, "Accept": "application/json",
                                                                   **({"Content-Type": "application/json"} if body else {})})

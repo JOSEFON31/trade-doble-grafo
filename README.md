@@ -156,3 +156,15 @@ Costos que se cobran siempre: 0,25 % de comisión del DEX por lado, impacto de u
 **Resultado (2026-12-02, detalle en `docs/resultados_memes.md`):** fuera de muestra no le gana al azar (percentil ~0,41 en los tres escenarios de fee); el +1.264 % dentro de muestra es sobreajuste.
 
 **Límites (honestos):** el universo histórico son tokens vivos hoy (sesgo de supervivencia; la mayoría de memecoins muere o es rug pull), y los filtros anti-rug miran el estado actual del token. Por eso el informe compara contra entradas al azar en los mismos tokens y da la tasa de rug por operación que bastaría para borrar la ganancia. En datos de ruido puro (tests) la estrategia queda en el percentil ~0,5 del azar, como debe ser. Nada de esto ejecuta operaciones reales; tampoco hay bundling, sniping de lanzamientos ni nada que mueva el precio.
+
+### Bot en tiempo real (`trader-memes-vivo`)
+
+```bash
+python -m doblegrafo.memes_vivo correr            # bot + recolector + visor en http://127.0.0.1:8787
+python -m doblegrafo.memes_vivo instalar-inicio   # Windows: arranca solo al encender el PC (carpeta Inicio)
+python -m doblegrafo.memes_vivo quitar-inicio
+```
+
+Arranca con 1 SOL **simulado** (modo papel) sobre precios reales: momentum (≥ 15 % en 6 h con volumen ≥ 2×) sobre el grafo de narrativas, salida +300 % / −35 % / 72 h, 25 % por operación, hasta 4 posiciones, anti-rug con top 10 ≤ 70 %. Es la combinación que dio x13 fuera de muestra en el torneo, **sin validar sin sesgo de supervivencia**. El visor solo escucha en 127.0.0.1 y solo puede pausar o reanudar.
+
+**Modo real (apagado por defecto).** `python -m doblegrafo.memes_vivo plantilla-real` crea `vivo/real.ejemplo.json`. Solo se activa si lo renombras a `real.json`, pones `"activar": true`, escribes la frase exacta `ENTIENDO QUE PUEDO PERDER TODO` y apuntas `keypair` a tu archivo de llave local (formato Solana CLI); además hace falta `pip install solders`. Compra y vende vía Jupiter firmando en tu PC; nunca usa más de `max_sol` y deja de abrir posiciones si pierde más de `max_perdida_dia` en el día. La llave nunca sale de tu PC: no la pongas en el repo ni la pegues en ningún chat. Usa una wallet aparte con solo lo que estés dispuesto a perder.

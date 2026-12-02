@@ -11,9 +11,10 @@ trader-ejecutor = "doblegrafo.ejecutor:main"
 trader-backtest = "doblegrafo.simulador:main"
 trader-memes = "doblegrafo.memes:main"
 trader-memes-torneo = "doblegrafo.memes_estrategias:main"
+trader-memes-vivo = "doblegrafo.memes_vivo:main"
 
 [tool.setuptools]
 packages = ["doblegrafo"]
 
 [tool.setuptools.package-data]
-doblegrafo = ["schema.sql"]
+doblegrafo = ["schema.sql", "memes_visor.html"]
