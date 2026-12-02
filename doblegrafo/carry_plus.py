@@ -353,7 +353,7 @@ def simulate(venues: list[Venue], cfg: Config, start: str, end: str, *, rates: R
                     if abs(lev / cfg.leverage - 1) > cfg.band or s.q * pc and abs(s.q * sc / (s.q * pc) - 1) > 0.05:
                         s.rebalance = True
             if s.venue is None:
-                if cfg.yield_cash:
+                if cfg.yield_cash and not node_in:  # dentro del nodo el capital está en el nodo, no prestado
                     it = s.cash * lend / PER_YEAR
                     s.cash += it
                     interest += it
@@ -467,7 +467,7 @@ def yearly(curve) -> dict[str, float]:
     for y in sorted({d[:4] for d, _ in curve}):
         p = piece(curve, f"{y}-01-01", f"{y}-12-31")
         if len(p) > 1:
-            out[y] = p[-1][1] / p[0][1] - 1
+            out[y] = p[-1][1] / p[0][1] - 1 if p[0][1] > 0 else -1.0
     return out
 
 
@@ -598,6 +598,8 @@ def run_all(venues, rates, node, *, start: str, end: str, oos_from: str, fixed: 
             print(fmt(r3), flush=True)
     if node:
         add("4 nodo dentro / BTC carry x1 fuera", replace(base, yield_cash=True), node=node)
+        if any(v.key == "binance:ETH" for v in venues):
+            add("4 nodo dentro / ETH stETH carry x1 fuera", eth, node=node)
         add("4 nodo dentro / efectivo fuera", Config(rotate=False, fixed="ninguno"), node=node)
     return out
 

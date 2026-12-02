@@ -76,6 +76,10 @@ class CarryPlusTest(unittest.TestCase):
         r = simulate([v], Config(rotate=False, fixed="binance:BTC", always_in=True), day(0), day(3 * 40),
                      rates=ZERO, node=node)
         self.assertEqual(r.node_days, 10)
+        # con colateral que rinde, los días en el nodo no cobran además el préstamo de USDC
+        cash = simulate([v], Config(rotate=False, fixed="ninguno", yield_cash=True), day(0), day(3 * 40),
+                        rates=Rates(lend_default=0.5), node=node)
+        self.assertAlmostEqual(cash.curve[-1][1], 100 * (1 + 0.5 / 1095) ** (3 * 30) * 1.01 ** 10, delta=0.5)
         self.assertGreater(r.curve[-1][1], 100 * 1.01 ** 10 * 0.99)
 
     def test_walk_forward_corre(self):
