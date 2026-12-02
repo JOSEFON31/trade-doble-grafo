@@ -5,10 +5,15 @@ description = "Doble grafo (mercado + exploración) para coordinar agentes de tr
 requires-python = ">=3.10"
 dependencies = ["mcp>=1.9,<2"]
 
+[project.optional-dependencies]
+arbitraje = ["ccxt>=4"]
+
 [project.scripts]
 trader-mcp = "doblegrafo.mcp_server:main"
 trader-ejecutor = "doblegrafo.ejecutor:main"
 trader-backtest = "doblegrafo.simulador:main"
+trader-arbitraje = "doblegrafo.arbitraje_vivo:main"
+trader-arbitraje-historico = "doblegrafo.arbitraje_historico:main"
 
 [tool.setuptools]
 packages = ["doblegrafo"]

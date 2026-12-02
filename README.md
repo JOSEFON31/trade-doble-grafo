@@ -121,13 +121,57 @@ Estrategias incluidas: `comprar_mantener`, `momentum`, `cruce_medias` y `reversi
 
 Nota: con los límites por defecto (10 % por instrumento) y pocos instrumentos, el sistema estará poco invertido. El simulador muestra la "exposición media" para que lo veas; con unos 10 ETFs puede llegar a invertir el 100 %.
 
+## Arbitraje con grafos (multi-moneda y multi-exchange)
+
+Programa aparte (`trader-arbitraje`, módulo `doblegrafo/arbitraje.py`) que arma un grafo donde cada nodo es una moneda en un exchange ("BTC en binance", "USDT en kraken") y cada arista es una conversión real:
+
+- **Operar** dentro del exchange: la tasa sale de recorrer el libro de órdenes para el tamaño pedido (no del precio de la punta) y descuenta la comisión taker.
+- **Transferir** la misma moneda a otro exchange: descuenta la comisión fija de retiro y una penalización por el riesgo de precio mientras viaja (z · volatilidad · raíz del tiempo).
+- **Modo inventario** (`--inventario`), la mejora sobre "comprar, enviar, vender": tienes saldo ya repartido en los exchanges, compras en uno y vendes en otro a la vez, y rebalanceas de vez en cuando (costo amortizado, 5 bps por defecto). Así operaban las mesas de arbitraje entre exchanges.
+
+Con peso −log(tasa), un ciclo que te devuelve más de lo que metiste es un ciclo negativo. **Bellman-Ford** los encuentra (triangulares dentro de un exchange y cruzados entre exchanges), se enumeran además los ciclos de hasta 4 pasos, y cada uno se vuelve a simular con montos reales para varios tamaños (25 a 10 000 USD) para dar la ganancia neta en USD y el tamaño donde la profundidad se acaba.
+
+```bash
+pip install -e ".[arbitraje]"         # instala ccxt (solo datos públicos, sin claves)
+trader-arbitraje escanear                                  # binance, kraken, okx, bybit, kucoin, gateio
+trader-arbitraje escanear --inventario --monto 500
+trader-arbitraje escanear --solo-triangular
+trader-arbitraje escanear --exchanges binance,okx,upbit --monedas BTC,ETH,XRP,USDT,KRW --inventario
+trader-arbitraje papel --cada 15 --minutos 60 --inventario --guardar inst.jsonl   # paper trading
+trader-arbitraje repetir inst.jsonl --inventario                                   # repetir lo guardado
+```
+
+Cómo evita engañarse:
+
+- **Ejecución con libros posteriores:** en `papel`, la oportunidad se detecta en una instantánea pero se ejecuta con libros bajados *después* de decidir (latencia configurable). Si había una transferencia, los pasos siguientes esperan su tiempo de tránsito y usan los libros de ese momento. El CSV `arbitraje_historial.csv` guarda lo esperado y lo realizado lado a lado, y `arbitraje_historial_escaneos.csv` guarda, por cada instantánea, el mejor ciclo no trivial y cuántos bps le faltaron o sobraron.
+- **Instantáneas no simultáneas:** cada exchange se baja en paralelo, pero aun así hay segundos de diferencia; eso crea oportunidades fantasma, y por eso cuenta lo realizado, no lo detectado.
+- **Restricciones legales visibles:** los exchanges coreanos o japoneses (el "kimchi premium") salen marcados: exigen cuenta bancaria local con nombre real, y el diferencial existe precisamente porque el capital no entra y sale libremente. Usa `--sin-restringidos` para quitarlos. El fiat nunca se transfiere entre exchanges en el grafo.
+- **Costos aproximados:** comisiones de retiro y minutos de tránsito son valores típicos (`RETIROS_DEFECTO`); ajústalos con `--retiros mis_retiros.json`. La comisión taker viene de ccxt (la de nivel base, sin descuentos).
+
+Primera medición (1 dic 2026, PC de Juan; binance, bybit, gateio, kraken, kucoin, okx y upbit; 211 libros): **cero ciclos rentables tras costos** en los cuatro modos (transferencias, inventario, triangular y Corea), y 0 operaciones en 20 minutos de paper con 1.000 USD. La prima de Corea era ~+1,3 % contra el dólar oficial, pero el USDT también costaba +1,24 % en Upbit: casi toda la prima es la del propio dólar y no se captura sin sacar wones de Corea. Leer los 211 libros tarda ~60 s por vuelta desde un PC doméstico. En 4 horas de paper (224 escaneos, modo inventario) apareció 1 ciclo de +2,9 bps (triangular en Kraken): esperado +0,34 USD, realizado −3,20 USD tras 1 s de latencia.
+
+Simulación histórica (velas de 1 minuto, 10 000 USD, 7 días por ventana): sin Corea pierde en 9 de 10 semanas de BTC y ETH (dic 2017, ene 2018, abr 2021, mar 2024, nov 2026); con Upbit gana solo cuando la prima pasa de ~5 % (ene 2018: prima 48 %, +106 % en la semana) y pierde en nov 2026 (prima 1,7 %). Esa prima exige residencia coreana y sacar wones, así que es un techo teórico.
+
+Qué esperar: en exchanges grandes y líquidos los ciclos rentables tras costos son raros, pequeños (pocos bps) y duran menos que la latencia de un PC doméstico. Esta herramienta sirve para medirlo con honestidad antes de pensar en arriesgar algo. No envía órdenes.
+
+Claude también puede usarlo con la herramienta MCP `escanear_arbitraje` (solo lectura).
+
+### Años pasados (`trader-arbitraje-historico`)
+
+Los libros de órdenes históricos casi nunca son gratis, así que la simulación histórica usa velas de 1 minuto de la misma moneda en varios exchanges (Binance, Coinbase, Bitstamp, Bitfinex, Kraken, Upbit), las pasa a USD (KRW con el tipo de cambio oficial diario) y simula el modo inventario minuto a minuto con saldos reales: 10 000 USD repartidos entre los exchanges (mitad en dólares, mitad en la moneda), una operación por minuto, comisión en las dos patas y tamaño máximo del 1 % del volumen del minuto. Cuando un saldo se agota hay que rebalancear (cada 6 h): la moneda viaja con su comisión de retiro y los dólares tardan 10 min si son USDT o un día si son un giro bancario en USD. La ganancia se mide contra quedarse quieto con el mismo inventario, así que no cuenta lo que la moneda subió o bajó. Además del resultado general se da `solo_usd` (sin mezclar USDT con USD). Es una **cota optimista** (cierres de vela, no precios ejecutables; relojes desfasados hasta un minuto; sin profundidad), y Corea se mide como prima aparte pero no se opera salvo `--con-corea`.
+
+```bash
+trader-arbitraje-historico --moneda BTC --desde 2017-12-15 --dias 7
+trader-arbitraje-historico --moneda ETH --desde 2026-11-01 --dias 7 --con-corea
+```
+
 ## Pruebas
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-36 pruebas: doble grafo, servidor MCP de punta a punta, gestor de riesgo, paper trading y simulador (sin datos del futuro, determinismo, límites de riesgo respetados, ventanas walk-forward sin solapes, holdout excluido, Sharpe deflactado más exigente con más pruebas, CLI).
+52 pruebas: doble grafo, servidor MCP de punta a punta, gestor de riesgo, paper trading y simulador (sin datos del futuro, determinismo, límites de riesgo respetados, ventanas walk-forward sin solapes, holdout excluido, Sharpe deflactado más exigente con más pruebas, CLI) y arbitraje (recorrido del libro, Bellman-Ford, triangular, entre exchanges, modo inventario, restringidos, paper con libros posteriores y con tránsito).
 
 ## Siguiente paso
 
