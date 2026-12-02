@@ -18,6 +18,7 @@ construir con el tiempo un universo sin sesgo de supervivencia.
 from __future__ import annotations
 
 import gzip
+from http.client import HTTPException as _HTTPException
 import json
 import os
 import sqlite3
@@ -83,7 +84,9 @@ class Http:
                     time.sleep(30 * (attempt + 1))
                     continue
                 raise
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+            except (urllib.error.URLError, TimeoutError, ConnectionError, _HTTPException,
+                    json.JSONDecodeError):
+                # incluye RemoteDisconnected (el servidor cierra la conexión sin responder)
                 if attempt < self.retries - 1:
                     time.sleep(5 * (attempt + 1))
                     continue
@@ -439,7 +442,8 @@ def recolectar(minutos: int = 15, vueltas: int = 0, carpeta: Path | None = None,
             for page in (1, 2, 3):
                 try:
                     j = http.get_json(f"{GT}/{ruta}", {"page": page})
-                except urllib.error.HTTPError:
+                except Exception as e:  # noqa: BLE001 — un fallo de red no debe matar el hilo del recolector
+                    print(f"    recolector {origen} p{page}: {type(e).__name__}: {e}", flush=True)
                     break
                 for it in (j or {}).get("data") or []:
                     p = parse_pool(it, origen)
