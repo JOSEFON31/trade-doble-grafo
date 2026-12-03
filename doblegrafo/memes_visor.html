@@ -38,6 +38,26 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-
 </div>
 <div class="card"><h2>Capital en SOL</h2><svg id="curva" width="100%" height="200" role="img" aria-label="curva de capital"></svg></div>
 <div class="card"><h2>Grafo: narrativas ↔ tokens vigilados</h2><div class="small mut" style="margin-bottom:6px">Verde = pasa anti-rug · gris = excluido · borde grueso = señal en la última hora · ● = posición abierta</div><svg id="grafo" width="100%" height="420"></svg></div>
+<section id="radar" hidden>
+<div class="card"><h2>Radar pump.fun · aprende aunque no compre</h2>
+  <div class="small mut" id="rinfo" style="margin-bottom:8px"></div>
+  <div class="grid" style="margin-bottom:0">
+    <div class="kpi"><div class="l">Monedas vistas</div><div class="v" id="rvis">–</div></div>
+    <div class="kpi"><div class="l">Entradas al radar</div><div class="v" id="rent">–</div><div class="l" id="rmad"></div></div>
+    <div class="kpi"><div class="l">Ganadoras (≥10x)</div><div class="v" id="rgan">–</div><div class="l" id="rtasa"></div></div>
+    <div class="kpi"><div class="l">Wallets ganadoras</div><div class="v" id="rwal">–</div><div class="l" id="rpat"></div></div>
+  </div>
+</div>
+<div class="card"><h2>Se escaparon (≥10x en 14 días) y sus gemelos</h2><div class="small mut" style="margin-bottom:6px">Gemelos = monedas pasadas con la ficha más parecida y cuánto llegaron a multiplicar. Si los gemelos también ganaron, el patrón sirve.</div><table id="tesc"></table></div>
+<div class="two">
+  <div class="card"><h2>Señales en sombra (30 días)</h2><div class="small mut" style="margin-bottom:6px">Solo compra con señales <b>activas</b>: ≥30 operaciones en sombra, media positiva y mejor que comprar todo lo del radar.</div><table id="tsom"></table></div>
+  <div class="card"><h2>Wallets con racha</h2><div class="small mut" style="margin-bottom:6px">Compraron antes de que el radar viera la moneda. Ganadora = ≥3 monedas, ≥40 % de acierto y racha ≥2.</div><table id="twal"></table></div>
+</div>
+<div class="two">
+  <div class="card"><h2>Posiciones pump.fun (papel)</h2><table id="tpf"></table></div>
+  <div class="card"><h2>Radar reciente</h2><table id="trad"></table></div>
+</div>
+</section>
 <div class="two">
   <div class="card"><h2>Posiciones abiertas</h2><table id="tab"></table></div>
   <div class="card"><h2>Señales recientes</h2><table id="tsen"></table></div>
@@ -67,6 +87,20 @@ function grafo(vig,sen,ab){const s=$('grafo'),W=s.clientWidth||900;const narr=[.
  narr.forEach((n,j)=>o+=`<circle cx="${xn}" cy="${ny(j)}" r="6" fill="var(--acc)"/><text x="${xn-10}" y="${ny(j)+4}" text-anchor="end">${esc(n)}</text>`);
  vig.forEach((v,i)=>{const ok=v.antirug==='ok';o+=`<circle cx="${xt}" cy="${ty(i)}" r="5" fill="${ok?'var(--ok)':'var(--mut)'}" stroke="var(--tx)" stroke-width="${recientes.has(v.symbol)?2.5:0}"/><text x="${xt+10}" y="${ty(i)+4}">${abiertos.has(v.symbol)?'● ':''}${esc(v.symbol)} <tspan class="mut" fill="var(--mut)">liq ${f(v.liq/1000,0)}k${ok?'':' · '+esc(v.antirug)}</tspan></text>`});
  s.innerHTML=o||'<text x="10" y="20">Esperando el primer ciclo (cada hora)…</text>'}
+const corto=w=>w.length>10?w.slice(0,4)+'…'+w.slice(-4):w;
+const mc=x=>x>=1e6?f(x/1e6,1)+'M':f(x/1e3,0)+'k';
+const EST={activa:'pos',apagada:'neg',prueba:'mut',referencia:'mut'};
+function radar(r){if(!r){$('radar').hidden=true;return}$('radar').hidden=false;
+ $('rvis').textContent=r.monedas_vistas;$('rent').textContent=r.entradas;$('rmad').textContent=`${r.maduras} ya maduraron (7 días)`;
+ $('rgan').textContent=r.ganadoras;$('rtasa').textContent=r.maduras?`${f(100*r.ganadoras/r.maduras,1)} % de las maduras`:'';
+ $('rwal').textContent=r.wallets_ganadoras;$('rpat').textContent=r.patron_listo?'patrón entrenado':'patrón aún sin datos suficientes';
+ $('rinfo').textContent='Mira pump.fun cada 90 s (en la curva y graduadas). Anota cada moneda al pasar 30k, 100k y 500k de market cap y simula una compra en sombra con salida escalonada (1/3 a x3, 1/3 a x10, resto con trailing 50 %, stop −60 %, máx. 7 días). A los 7 días hace la autopsia.';
+ tabla($('tesc'),['Token','Visto a','Fase','Llegó a','¿Compró?','Gemelos'],r.escapados.map(x=>[esc(x.symbol),mc(x.mc),esc(x.fase),`<span class="pos">x${f(x.max_mult,1)}</span>`,x.compro?'sí':'no',esc(x.gemelos.join(' · ')||'–')]));
+ const ab=r.sombras_abiertas||{};
+ tabla($('tsom'),['Señal','Estado','Cerradas','Abiertas','Media','Acierto'],r.señales.map(s=>[esc(s.estrategia),`<span class="${EST[s.estado]||''}">${esc(s.estado)}</span>`,s.n,ab[s.estrategia]||0,`<span class="${s.media>=0?'pos':'neg'}">${f(100*s.media,1)} %</span>`,f(100*s.acierto,0)+' %']));
+ tabla($('twal'),['Wallet','Monedas','Aciertos','Racha','Mejor','¿Ganadora?'],r.wallets.map(w=>[`<span title="${esc(w.wallet)}">${esc(corto(w.wallet))}</span>`,w.monedas,w.aciertos,w.racha,w.mejor_racha,w.ganadora?'<span class="pos">sí</span>':'no']));
+ tabla($('tpf'),['Token','Desde','USD','Cobrado','Estado'],r.pf_posiciones.map(p=>[esc(p.symbol),hora(p.ts),f(p.usd),f(p.cobrado_usd),esc(p.estado==='abierta'?`abierta (${f(100*p.resto,0)} % queda)`:p.motivo)]));
+ tabla($('trad'),['Hora','Token','Nivel','Fase','Señales','Máx.'],r.radar.slice(0,20).map(x=>[hora(x.ts),esc(x.symbol),mc(x.nivel),esc(x.fase),esc(JSON.parse(x.señales).filter(s=>s!=='radar_base').join(', ')||'–'),'x'+f(x.max_mult,1)]));}
 async function cargar(){try{const r=await fetch('/api/estado',{cache:'no-store'});const e=await r.json();
  pausado=e.pausado;$('pausa').textContent=pausado?'Reanudar':'Pausar';$('modo').textContent=(e.modo==='real'?'REAL':'PAPEL')+(pausado?' · PAUSADO':'');$('modo').className='badge '+(e.modo==='real'?'real':'papel');
  const x=e.capital_ini_sol?e.equity_sol/e.capital_ini_sol:null;$('eqsol').textContent=f(e.equity_sol,3);$('eqx').innerHTML=x?`<span class="${x>=1?'pos':'neg'}">x${f(x,2)}</span> desde ${f(e.capital_ini_sol,3)} SOL · ${hora(e.inicio_ts)}`:'';
@@ -79,6 +113,7 @@ async function cargar(){try{const r=await fetch('/api/estado',{cache:'no-store'}
  tabla($('tcer'),['Token','Entrada','Salida','USD','Resultado','Motivo'],c.map(t=>{const r=t.usd?t.usd_salida/t.usd-1:0;return[esc(t.symbol),hora(t.abierta_ts),hora(t.cerrada_ts),f(t.usd),`<span class="${r>=0?'pos':'neg'}">${f(100*r,1)} %</span>`,esc(t.motivo)]}));
  tabla($('tev'),['Hora','Tipo','Mensaje'],e.eventos.map(v=>[hora(v.ts),esc(v.nivel),esc(v.msg)]));
  const st=e.estrategia;$('estr').textContent=`Estrategia: ${st.entrada}; toma de ganancia +${st.tp*100} %, stop −${st.sl*100} %, máximo ${st.horas} h; ${st.frac*100} % del capital por operación, hasta ${st.max_pos} posiciones; anti-rug: mint/freeze revocadas, top 10 ≤ ${st.max_top10} %, creador ≤ 10 %.`;
+ radar(e.radar);
  $('act').textContent='actualizado '+new Date().toLocaleTimeString('es');}catch(err){$('act').textContent='sin conexión con el bot'}}
 $('pausa').onclick=async()=>{await fetch(pausado?'/api/reanudar':'/api/pausar',{method:'POST'});cargar()};
 cargar();setInterval(cargar,30000);

@@ -160,6 +160,7 @@ class Bot:
             except Exception as e:  # noqa: BLE001
                 self.evento("ERROR", f"real.json inválido, sigo en papel: {e}")
         self.modo = "real" if self.real else "papel"
+        self.radar = None  # memes_radar.Radar, si corre (sombras, pump.fun, wallets)
 
     # ---- estado
     def get(self, k, d=None):
@@ -197,6 +198,13 @@ class Bot:
 
     def caja(self) -> float:
         return self.get("caja_usd", 0.0)
+
+    def sumar_caja(self, d: float) -> None:
+        """Bot y radar mueven la caja desde hilos distintos: leer y escribir de una vez."""
+        with self.lock:
+            v = self.get("caja_usd", 0.0) + d
+            self.db.execute("INSERT OR REPLACE INTO estado VALUES (?,?)", ("caja_usd", json.dumps(v)))
+            self.db.commit()
 
     def iniciar_capital(self):
         if self.get("caja_usd") is None:
@@ -279,6 +287,10 @@ class Bot:
                                     (int(time.time()), tk.mint, tk.symbol, json.dumps(s), int(actuo)))
                 if actuo:
                     cand.append((tk, s))
+                if self.radar:  # todas las señales se miden en sombra, se compren o no
+                    ests = list(s) + (["grafo"] if g.puntaje(i, s) > 0 else [])
+                    for e in ests:
+                        self.radar.sombra_gt(e, tk.mint, tk.symbol, tk.pool, tk.close[-1], int(time.time()))
         self.db.commit()
         cand.sort(key=lambda z: -(z[0].close[-1] / z[0].close[-7]))
         for tk, s in cand:
@@ -293,6 +305,8 @@ class Bot:
         for _, mint, pool, _, _, usd, pe, cant in self.abiertas():
             p = precios.get(pool, (None, None))[0]
             tot += cant * p * (1 - self.cost.slip_extra) * (1 - self.cost.fee_dex) if p else usd
+        if self.radar:
+            tot += self.radar.valor_posiciones()
         return tot
 
     def abrir(self, mint, pool, symbol, narrativas, señales):
@@ -330,13 +344,17 @@ class Bot:
                             (self.modo, mint, pool, symbol, json.dumps(narrativas), json.dumps(señales),
                              int(time.time()), usd, pe, cant, tx))
             self.db.commit()
-        self.put("caja_usd", self.caja() - usd)
+        self.sumar_caja(-usd)
         self.evento("COMPRA", f"{symbol}: {usd:.2f} USD a {pe:.8g} ({', '.join(señales)})")
 
     def revisar_salidas(self):
         ab = self.abiertas()
-        precios = self.precios_pools([r[2] for r in ab]) if ab else {}
+        sombras = self.radar.pools_sombra_gt() if self.radar else []
+        todos = list(dict.fromkeys([r[2] for r in ab] + sombras))
+        precios = self.precios_pools(todos) if todos else {}
         ahora = int(time.time())
+        if self.radar and sombras:
+            self.radar.cerrar_sombras_gt(precios, ahora, self.cfg.tp, self.cfg.sl, self.cfg.horas)
         for pid, mint, pool, symbol, ts, usd, pe, cant in ab:
             p, liq = precios.get(pool, (0.0, 0.0))
             if p <= 0:
@@ -384,7 +402,7 @@ class Bot:
             self.db.execute("UPDATE posiciones SET estado='cerrada', cerrada_ts=?, precio_salida=?, usd_salida=?, "
                             "motivo=?, tx_venta=? WHERE id=?", (int(time.time()), precio, usd_out, motivo, tx, pid))
             self.db.commit()
-        self.put("caja_usd", self.caja() + max(usd_out, 0.0))
+        self.sumar_caja(max(usd_out, 0.0))
         self.evento("VENTA", f"{symbol}: {motivo}, {usd_out:.2f} USD")
 
     # ---- bucle
@@ -431,7 +449,8 @@ class Bot:
                 "vigilados": vig, "senales": sen, "eventos": ev,
                 "estrategia": {"entrada": "momentum (≥15 % en 6 h con volumen ≥2×)", "tp": self.cfg.tp,
                                "sl": self.cfg.sl, "horas": self.cfg.horas, "frac": self.cfg.frac,
-                               "max_pos": self.cfg.max_pos, "max_top10": self.cfg.max_top10}}
+                               "max_pos": self.cfg.max_pos, "max_top10": self.cfg.max_top10},
+                "radar": self.radar.estado_json() if self.radar else None}
 
 
 # ================================================================ visor web local
@@ -500,6 +519,7 @@ def main(argv=None) -> int:
     c.add_argument("--puerto", type=int, default=8787)
     c.add_argument("--capital-sol", type=float, default=1.0)
     c.add_argument("--sin-recolector", action="store_true")
+    c.add_argument("--sin-radar", action="store_true", help="sin radar de pump.fun ni sombras")
     sub.add_parser("instalar-inicio")
     sub.add_parser("quitar-inicio")
     sub.add_parser("plantilla-real")
@@ -537,6 +557,10 @@ def main(argv=None) -> int:
         return 1
     if cfg.recolector:
         threading.Thread(target=recolectar, kwargs={"minutos": 15, "http": http}, daemon=True).start()
+    if not a.sin_radar:
+        from .memes_radar import Radar
+        bot.radar = Radar(carpeta, Http(pause=1.5), bot)  # pump.fun es otro servidor: su propio ritmo
+        threading.Thread(target=bot.radar.correr, daemon=True).start()
     print(f"Bot de memecoins ({bot.modo}) — visor en http://127.0.0.1:{cfg.puerto}", flush=True)
     try:
         bot.correr()
