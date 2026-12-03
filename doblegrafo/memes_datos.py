@@ -438,7 +438,7 @@ def recolectar(minutos: int = 15, vueltas: int = 0, carpeta: Path | None = None,
         ahora = int(time.time())
         nuevos = 0
         for ruta, origen in (("networks/solana/new_pools", "nuevo"),
-                             ("networks/solana/dexes/pumpswap/pools?sort=pool_created_at_desc", "pumpswap")):
+                             ("networks/solana/dexes/pumpswap/pools?sort=h24_volume_usd_desc", "pumpswap")):
             for page in (1, 2, 3):
                 try:
                     j = http.get_json(f"{GT}/{ruta}", {"page": page})
