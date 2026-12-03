@@ -559,7 +559,7 @@ def main(argv=None) -> int:
         threading.Thread(target=recolectar, kwargs={"minutos": 15, "http": http}, daemon=True).start()
     if not a.sin_radar:
         from .memes_radar import Radar
-        bot.radar = Radar(carpeta, Http(pause=1.5), bot)  # pump.fun es otro servidor: su propio ritmo
+        bot.radar = Radar(carpeta, Http(pause=1.5), bot, gt=bot.http)  # pump.fun es otro servidor: su propio ritmo
         threading.Thread(target=bot.radar.correr, daemon=True).start()
     print(f"Bot de memecoins ({bot.modo}) — visor en http://127.0.0.1:{cfg.puerto}", flush=True)
     try:

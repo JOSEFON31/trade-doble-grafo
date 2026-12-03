@@ -111,3 +111,45 @@ def test_sombras_gt(tmp_path):
     r.cerrar_sombras_gt({"p1": (4.5, 1e6)}, 5000)
     fila = r.db.execute("SELECT motivo, ret FROM sombra").fetchall()
     assert fila == [("toma de ganancia", fila[0][1])] and fila[0][1] > 3
+
+
+class FakeGT:
+    def __init__(self):
+        self.mc = 40_000.0
+        self.urls = []
+
+    def get_json(self, url, params=None, data=None):
+        self.urls.append(url)
+        pool = {"id": "solana_P1", "type": "pool",
+                "attributes": {"address": "P1", "name": "GATO / SOL", "market_cap_usd": None,
+                               "fdv_usd": str(self.mc), "pool_created_at": "2026-12-03T01:00:00Z"},
+                "relationships": {"base_token": {"data": {"id": "solana_M1"}},
+                                  "dex": {"data": {"id": "pump-fun"}}}}
+        if "/new_pools" in url or "/dexes/" in url:
+            return {"data": [pool]}
+        if "/tokens/multi/" in url:
+            return {"data": [{"attributes": {"address": "M1", "fdv_usd": str(self.mc)},
+                              "relationships": {"top_pools": {"data": [{"id": "solana_P2"}]}}}],
+                    "included": [{"id": "solana_P2", "relationships": {"dex": {"data": {"id": "pumpswap"}}}}]}
+        if url.endswith("/trades"):
+            return {"data": [{"attributes": {"kind": "buy", "tx_from_address": "W9",
+                                             "block_timestamp": "2026-12-03T01:30:00Z", "volume_in_usd": "150"}}]}
+        return None
+
+
+def test_respaldo_geckoterminal(tmp_path):
+    gt = FakeGT()
+    r = Radar(tmp_path, FakePF(), FakeBot(), gt=gt)
+    r.http.get_json = lambda url, params=None, data=None: None  # pump.fun caído (404)
+    monedas = r.leer_pumpfun()
+    assert [m["mint"] for m in monedas] == ["M1"] and monedas[0]["complete"] is False
+    ahora = 1_796_266_800  # 2026-12-03 03:00 UTC
+    assert r.ciclo(monedas, ahora=ahora) == 1  # entra al radar a 30k
+    assert r.db.execute("SELECT wallet FROM wallet_compras").fetchall() == [("W9",)]
+    ficha = json.loads(r.db.execute("SELECT ficha FROM radar").fetchone()[0])
+    assert ficha["sin_datos_pf"] == 1 and ficha["creador_n"] == 0
+    gt.mc = 400_000.0  # sale del feed pero GeckoTerminal sigue viéndola, ya graduada
+    r.refrescar_olvidadas(ahora + 3600, 150.0)
+    fila = r.db.execute("SELECT mc, complete FROM pf_coins WHERE mint='M1'").fetchone()
+    assert fila == (400_000.0, 1)
+    assert r.db.execute("SELECT max_mult FROM radar").fetchone()[0] >= 10

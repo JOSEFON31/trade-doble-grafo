@@ -33,6 +33,7 @@ retraso y solo observa el mercado público.
 """
 from __future__ import annotations
 
+import calendar
 import json
 import math
 import re
@@ -45,6 +46,8 @@ from pathlib import Path
 from .memes import NARRATIVAS, GENERICA, narrativas_de
 
 PF = "https://frontend-api-v3.pump.fun"
+GT = "https://api.geckoterminal.com/api/v2"
+GT_DEXES = ("pump-fun", "pumpswap")  # curva de pump.fun y su DEX tras graduarse
 NIVELES = (30_000, 100_000, 500_000)
 MIN_MC_FOTO = 10_000
 DIA = 86400
@@ -173,18 +176,19 @@ def ficha(db: sqlite3.Connection, c: dict, ahora: int) -> dict:
         "copia": int(bool(sym) and any(_norm_sym(s) == sym for s in ganadores_sym)),
         "velocidad": round(c["mc"] / hace30[0], 3) if hace30 and hace30[0] else 1.0,
         "narrativas": narr,
+        "sin_datos_pf": int(c.get("_fuente") == "gt"),  # vista por GeckoTerminal: sin redes ni creador
     }
 
 
 VARS = ("log_mc", "log_edad", "curva", "twitter", "telegram", "web", "desc", "log_creador_n",
-        "log_creador_mejor", "creador_muertas", "copia", "log_vel")
+        "log_creador_mejor", "creador_muertas", "copia", "log_vel", "sin_datos_pf")
 
 
 def vector(f: dict, mc: float) -> list[float]:
     return [math.log10(max(mc, 1)), math.log1p(max(f.get("edad_h", 0), 0)), f.get("curva", 0), f.get("twitter", 0),
             f.get("telegram", 0), f.get("web", 0), f.get("desc", 0), math.log1p(f.get("creador_n", 0)),
             math.log1p(f.get("creador_mejor", 0)), min(f.get("creador_muertas", 0), 5), f.get("copia", 0),
-            math.log(max(f.get("velocidad", 1), 1e-3))] + \
+            math.log(max(f.get("velocidad", 1), 1e-3)), f.get("sin_datos_pf", 0)] + \
            [1.0 if n in f.get("narrativas", []) else 0.0 for n in NARRATIVAS if n != GENERICA]
 
 
@@ -229,9 +233,12 @@ class Patron:
 
 # ================================================================ radar
 class Radar:
-    def __init__(self, carpeta: Path, http, bot=None, pausa_s: int = 90, esc: Escalera | None = None):
+    def __init__(self, carpeta: Path, http, bot=None, pausa_s: int = 90, esc: Escalera | None = None, gt=None):
         self.dir = carpeta
         self.http = http
+        self.gt = gt  # Http de GeckoTerminal (el del bot: comparten el límite de ritmo)
+        self._ultimo_gt = 0
+        self._trades_gt_ciclo = 0
         self.bot = bot
         self.pausa_s = pausa_s
         self.esc = esc or Escalera()
@@ -248,15 +255,59 @@ class Radar:
         consultas = [{"sort": "last_trade_timestamp", "order": "DESC", "offset": o} for o in (0, 50, 100, 150)]
         consultas += [{"sort": "created_timestamp", "order": "DESC", "offset": 0},
                       {"sort": "market_cap", "order": "DESC", "offset": 0}]
+        # Desde el 2026-12-02 pump.fun responde 404 en /coins; /coins/currently-live sigue vivo (solo monedas
+        # con directo, ~40). Si /coins vuelve, se usa solo; si no, el grueso viene de GeckoTerminal.
+        consultas += [{"_ruta": "coins/currently-live", "offset": 0}]
         for q in consultas:
+            q = dict(q)
+            ruta = q.pop("_ruta", "coins")
             try:
-                j = self.http.get_json(f"{PF}/coins", {**q, "limit": 50, "includeNsfw": "false"})
+                j = self.http.get_json(f"{PF}/{ruta}", {**q, "limit": 50, "includeNsfw": "false"})
             except Exception:  # noqa: BLE001 — un fallo de red no detiene el radar
                 continue
             for c in j if isinstance(j, list) else (j or {}).get("coins", []) or []:
                 if c.get("mint") and not c.get("is_banned"):
                     vistos[c["mint"]] = c
+        if self.gt and time.time() - self._ultimo_gt >= 2 * self.pausa_s:
+            self._ultimo_gt = time.time()
+            for c in self.leer_gt():
+                vistos.setdefault(c["mint"], c)  # pump.fun trae más datos (redes, creador): manda si está
         return list(vistos.values())
+
+    def leer_gt(self) -> list[dict]:
+        """Monedas de pump.fun vistas por GeckoTerminal: pools nuevos y los más activos en la curva y en PumpSwap.
+        No trae redes ni creador: esas monedas solo pueden disparar señales de patrón, wallets o radar_base."""
+        urls = [(f"{GT}/networks/solana/new_pools", {"page": 1})]
+        urls += [(f"{GT}/networks/solana/dexes/{d}/pools", {"page": 1, "sort": "h24_tx_count_desc"}) for d in GT_DEXES]
+        out = []
+        for url, q in urls:
+            try:
+                j = self.gt.get_json(url, q)
+            except Exception:  # noqa: BLE001
+                continue
+            for it in (j or {}).get("data") or []:
+                c = self.desde_gt(it)
+                if c:
+                    out.append(c)
+        return out
+
+    @staticmethod
+    def desde_gt(it: dict) -> dict | None:
+        a = it.get("attributes") or {}
+        rel = it.get("relationships") or {}
+        dex = (((rel.get("dex") or {}).get("data") or {}).get("id") or "")
+        base = (((rel.get("base_token") or {}).get("data") or {}).get("id") or "")
+        if dex not in GT_DEXES or not base.startswith("solana_"):
+            return None
+        mc = a.get("market_cap_usd") or a.get("fdv_usd")
+        nombre = (a.get("name") or "").split(" / ")[0].strip()
+        try:
+            ct = calendar.timegm(time.strptime((a.get("pool_created_at") or "")[:19], "%Y-%m-%dT%H:%M:%S"))
+        except ValueError:
+            ct = 0
+        return {"mint": base[7:], "symbol": nombre, "name": nombre, "usd_market_cap": mc,
+                "complete": dex != "pump-fun", "created_timestamp": ct, "pool_address": a.get("address") or "",
+                "_fuente": "gt"}
 
     @staticmethod
     def normalizar(c: dict) -> dict | None:
@@ -270,7 +321,8 @@ class Radar:
                 "creator": c.get("creator") or "", "created_ts": int(ct / 1000) if ct > 1e11 else int(ct),
                 "twitter": c.get("twitter"), "telegram": c.get("telegram"), "website": c.get("website"),
                 "description": (c.get("description") or "")[:300], "complete": bool(c.get("complete")),
-                "pool": c.get("pool_address") or c.get("raydium_pool") or "", "mc": mc}
+                "pool": c.get("pool_address") or c.get("raydium_pool") or "", "mc": mc,
+                "_fuente": c.get("_fuente", "pf")}
 
     # ---- un ciclo
     def ciclo(self, monedas: list[dict] | None = None, ahora: int | None = None) -> int:
@@ -278,6 +330,7 @@ class Radar:
         crudas = monedas if monedas is not None else self.leer_pumpfun()
         sol = (self.bot.get("sol_usd", 0.0) if self.bot else 0.0) or 150.0
         nuevas = 0
+        self._trades_gt_ciclo = 0
         with self.lock:
             for raw in crudas:
                 c = self.normalizar(raw)
@@ -333,9 +386,11 @@ class Radar:
                 "SELECT p.mint FROM pf_coins p WHERE p.mc_ts<? AND (p.mint IN (SELECT mint FROM sombra WHERE "
                 "estado='abierta' AND fuente='pf') OR p.mint IN (SELECT mint FROM pf_pos WHERE estado='abierta')) "
                 "ORDER BY p.mc_ts LIMIT ?", (ahora - 1800, limite))]
+        if self.gt and mints:
+            mints = self._refrescar_gt(mints, ahora, sol)
         for m in mints:
             try:
-                raw = self.http.get_json(f"{PF}/coins/{m}", {})
+                raw = self.http.get_json(f"{PF}/coins-v3/{m}", {}) or self.http.get_json(f"{PF}/coins/{m}", {})
             except Exception:  # noqa: BLE001
                 raw = None
             c = self.normalizar(raw) if isinstance(raw, dict) else None
@@ -349,6 +404,48 @@ class Radar:
                     self.actualizar_sombras(c, ahora, sol)
                     self.actualizar_posiciones(c, ahora, sol)
                 self.db.commit()
+
+    def _refrescar_gt(self, mints: list[str], ahora: int, sol: float) -> list[str]:
+        """Market cap actual de hasta 30 monedas por llamada (sirve aunque la moneda se haya graduado).
+        Devuelve las que GeckoTerminal no conoce, para intentarlas por pump.fun."""
+        faltan = []
+        for i in range(0, len(mints), 30):
+            lote = mints[i:i + 30]
+            try:
+                j = self.gt.get_json(f"{GT}/networks/solana/tokens/multi/{','.join(lote)}", {"include": "top_pools"})
+            except Exception:  # noqa: BLE001
+                j = None
+            dex_de = {}
+            for inc in (j or {}).get("included") or []:
+                d = (((inc.get("relationships") or {}).get("dex") or {}).get("data") or {}).get("id")
+                dex_de[inc.get("id")] = d
+            vistos = set()
+            for it in (j or {}).get("data") or []:
+                a = it.get("attributes") or {}
+                m = a.get("address")
+                try:
+                    mc = float(a.get("market_cap_usd") or a.get("fdv_usd"))
+                except (TypeError, ValueError):
+                    continue
+                pools = [p.get("id") for p in (((it.get("relationships") or {}).get("top_pools") or {})
+                                              .get("data") or [])]
+                with self.lock:
+                    fila = self.db.execute("SELECT symbol, complete, pool FROM pf_coins WHERE mint=?",
+                                           (m,)).fetchone()
+                    if not fila:
+                        continue
+                    vistos.add(m)
+                    completa = bool(fila[1]) or any(dex_de.get(p) == "pumpswap" for p in pools)
+                    c = {"mint": m, "symbol": fila[0], "mc": mc, "complete": completa, "pool": fila[2]}
+                    self.db.execute("UPDATE pf_coins SET mc=?, mc_ts=?, complete=?, max_mc=MAX(max_mc, ?) WHERE mint=?",
+                                    (mc, ahora, int(completa), mc, m))
+                    self.db.execute("INSERT OR IGNORE INTO pf_fotos VALUES (?,?,?,?)", (m, ahora, mc, int(completa)))
+                    self.db.execute("UPDATE radar SET max_mult=MAX(max_mult, ?/mc) WHERE mint=? AND maduro=0", (mc, m))
+                    self.actualizar_sombras(c, ahora, sol)
+                    self.actualizar_posiciones(c, ahora, sol)
+                    self.db.commit()
+            faltan += [m for m in lote if m not in vistos]
+        return faltan
 
     def entrada(self, c: dict, nivel: int, ahora: int, sol: float) -> int:
         f = ficha(self.db, c, ahora)
@@ -385,9 +482,12 @@ class Radar:
     def leer_compradores(self, mint: str, ahora: int, limite: int = 200) -> int:
         """Compras públicas de la moneda (wallet, hora, SOL). Solo cuentan las anteriores a `ahora`."""
         try:
-            j = self.http.get_json(f"{PF}/trades/all/{mint}", {"limit": limite, "offset": 0, "minimumSize": 0})
+            j = self.http.get_json(f"{PF}/trades/all/{mint}", {"limit": min(limite, 100), "offset": 0,
+                                                                "minimumSize": 0})
         except Exception:  # noqa: BLE001
-            return 0
+            j = None
+        if not (isinstance(j, list) and j):
+            return self.compradores_gt(mint, ahora)
         n = 0
         for t in j if isinstance(j, list) else []:
             if not t.get("is_buy") or not t.get("user"):
@@ -398,6 +498,34 @@ class Radar:
                 sol = float(t.get("sol_amount") or 0) / 1e9
                 n += self.db.execute("INSERT OR IGNORE INTO wallet_compras VALUES (?,?,?,?,1)",
                                      (t["user"], mint, ts, sol)).rowcount
+        return n
+
+    def compradores_gt(self, mint: str, ahora: int) -> int:
+        """Respaldo: compras de las últimas 24 h del pool en GeckoTerminal (máx. 3 por ciclo: cuesta 6 s cada una)."""
+        if not self.gt or self._trades_gt_ciclo >= 3:
+            return 0
+        fila = self.db.execute("SELECT pool FROM pf_coins WHERE mint=?", (mint,)).fetchone()
+        if not fila or not fila[0]:
+            return 0
+        self._trades_gt_ciclo += 1
+        try:
+            j = self.gt.get_json(f"{GT}/networks/solana/pools/{fila[0]}/trades", {})
+        except Exception:  # noqa: BLE001
+            return 0
+        sol_usd = (self.bot.get("sol_usd", 0.0) if self.bot else 0.0) or 150.0
+        n = 0
+        for it in (j or {}).get("data") or []:
+            a = it.get("attributes") or {}
+            if a.get("kind") != "buy" or not a.get("tx_from_address"):
+                continue
+            try:
+                ts = calendar.timegm(time.strptime(a["block_timestamp"][:19], "%Y-%m-%dT%H:%M:%S"))
+                usd = float(a.get("volume_in_usd") or 0)
+            except (KeyError, ValueError, TypeError):
+                continue
+            if ts <= ahora:
+                n += self.db.execute("INSERT OR IGNORE INTO wallet_compras VALUES (?,?,?,?,1)",
+                                     (a["tx_from_address"], mint, ts, usd / sol_usd)).rowcount
         return n
 
     def puntuar_wallets(self, ahora: int) -> None:
