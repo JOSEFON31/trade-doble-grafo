@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS vigilados (mint TEXT PRIMARY KEY, pool TEXT, symbol T
 class Config:
     def __init__(self, **kw):
         self.capital_sol = kw.get("capital_sol", 1.0)
-        self.frac = kw.get("frac", 0.25)
+        self.frac = kw.get("frac", 0.10)  # un salto como −47 % en 11 min pesa menos
         self.max_pos = kw.get("max_pos", 4)
         self.tp = kw.get("tp", 3.0)
         self.sl = kw.get("sl", 0.35)
@@ -73,7 +73,7 @@ class Config:
         self.max_top10 = kw.get("max_top10", 70.0)
         self.min_liq = kw.get("min_liq", 30_000.0)
         self.vigilar = kw.get("vigilar", 40)          # tokens con velas por hora
-        self.tick_min = kw.get("tick_min", 5)         # revisar precios de posiciones
+        self.tick_min = kw.get("tick_min", 1)         # revisar precios de posiciones (minutos)
         self.recolector = kw.get("recolector", True)
         self.puerto = kw.get("puerto", 8787)
 
@@ -293,6 +293,10 @@ class Bot:
                         self.radar.sombra_gt(e, tk.mint, tk.symbol, tk.pool, tk.close[-1], int(time.time()))
         self.db.commit()
         cand.sort(key=lambda z: -(z[0].close[-1] / z[0].close[-7]))
+        if cand and self.radar and self.radar.estado_señal("momentum") == "apagada":
+            # obedece a su propio aprendizaje: si momentum pierde en sombra, solo mide y no compra
+            self.evento("AVISO", f"momentum apagado por sus resultados en sombra: no compro {len(cand)} candidatos")
+            cand = []
         for tk, s in cand:
             if len(self.abiertas()) >= self.cfg.max_pos or self.get("pausado", False):
                 break

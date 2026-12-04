@@ -165,13 +165,13 @@ python -m doblegrafo.memes_vivo instalar-inicio   # Windows: arranca solo al enc
 python -m doblegrafo.memes_vivo quitar-inicio
 ```
 
-Arranca con 1 SOL **simulado** (modo papel) sobre precios reales: momentum (≥ 15 % en 6 h con volumen ≥ 2×) sobre el grafo de narrativas, salida +300 % / −35 % / 72 h, 25 % por operación, hasta 4 posiciones, anti-rug con top 10 ≤ 70 %. Es la combinación que dio x13 fuera de muestra en el torneo, **sin validar sin sesgo de supervivencia**. El visor solo escucha en 127.0.0.1 y solo puede pausar o reanudar.
+Arranca con 1 SOL **simulado** (modo papel) sobre precios reales: momentum (≥ 15 % en 6 h con volumen ≥ 2×) sobre el grafo de narrativas, salida +300 % / −35 % / 72 h, 10 % por operación (precios revisados cada minuto), hasta 4 posiciones. Si momentum acumula ≥30 operaciones en sombra con media negativa, deja de comprar y solo mide hasta que vuelva a ganar, anti-rug con top 10 ≤ 70 %. Es la combinación que dio x13 fuera de muestra en el torneo, **sin validar sin sesgo de supervivencia**. El visor solo escucha en 127.0.0.1 y solo puede pausar o reanudar.
 
 **Radar de pump.fun: aprende aunque no compre** (`memes_radar.py`, base `vivo/radar.db`; se apaga con `--sin-radar`). Mientras el bot espera, un segundo hilo:
 
 - Lee pump.fun cada 90 s, tanto monedas en la curva como graduadas. Anota cada moneda la primera vez que pasa 30k, 100k o 500k de market cap, con su ficha: edad, redes, creador y su historial, velocidad, narrativas y si es copia de otro ticker.
-- Abre una **operación en sombra** por cada señal, se compre o no. La salida es escalonada: 1/3 a x3, 1/3 a x10 y el resto con trailing 50 %, con stop −60 % y un máximo de 7 días. Cuenta los costos de la curva (1,25 % más impacto) o de la DEX. Las monedas que mueren y salen del feed se consultan una por una para cerrar su sombra (si no, solo cerrarían las ganadoras).
-- A los 7 días hace la **autopsia**: x100, x10 (ganadora), x3, lateral o muerta. Con eso entrena un patrón k-NN (lift frente a la tasa base) y muestra en el visor las que **se escaparon** con sus "gemelos" del pasado.
+- Abre una **operación en sombra** por cada señal, se compre o no. La salida es escalonada: 1/3 a x3, 1/3 a x10 y el resto con trailing 50 %, con stop −60 % y un máximo de 3 días. Cuenta los costos de la curva (1,25 % más impacto) o de la DEX. Las monedas que mueren y salen del feed se consultan una por una para cerrar su sombra (si no, solo cerrarían las ganadoras).
+- A las 72 horas hace la **autopsia**: x100, x10 (ganadora), x3, lateral o muerta. Con eso entrena un patrón k-NN (lift frente a la tasa base) y muestra en el visor las que **se escaparon** con sus "gemelos" del pasado.
 - Lleva un **grafo de wallets**: las que compraron antes de que el radar viera la moneda. Una wallet cuenta como ganadora con ≥3 monedas, ≥40 % de acierto y racha ≥2, sin contar al creador. Copiar llega tarde y los insiders pueden vender encima de los que copian, así que esta señal también tiene que ganarse su crédito en sombra.
 - Una señal solo pasa a **activa** con ≥30 sombras cerradas en 30 días, media positiva y mejor que `radar_base` (comprar todo lo que entra al radar). Entonces compra en papel el 3 % del capital, hasta 6 posiciones. También mide en sombra las señales por hora del bot (momentum, contagio, etc.).
 

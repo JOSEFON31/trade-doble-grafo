@@ -166,3 +166,13 @@ def test_descarta_tokens_ajenos_y_fdv_absurdo(tmp_path):
     r.db.commit()
     r2 = Radar(tmp_path, FakePF(), None)
     assert r2.db.execute("SELECT COUNT(*) FROM radar").fetchone()[0] == 0
+
+
+def test_momentum_se_apaga_si_pierde_en_sombra(tmp_path):
+    r = Radar(tmp_path, FakePF(), None)
+    t = 1_800_000_000
+    for i in range(30):
+        r.sombra_gt("momentum", f"m{i}", "X", f"p{i}", 1.0, t + i)
+    r.cerrar_sombras_gt({f"p{i}": (0.5, 1e5) for i in range(30)}, t + 3600)  # todas al stop
+    r.aprender(t + 7200)
+    assert r.estado_señal("momentum") == "apagada"

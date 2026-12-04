@@ -58,7 +58,7 @@ def test_bot_papel_compra_vende_y_visor(tmp_path):
     assert not bot.abiertas()
     est = bot.estado_json()
     assert est["cerradas"][0]["motivo"] == "toma de ganancia"
-    assert est["equity_sol"] > 1.5
+    assert est["equity_sol"] > 1.3  # 10 % por operación que sube x6
     srv = servir(bot, 0)
     puerto = srv.server_address[1]
     html = urllib.request.urlopen(f"http://127.0.0.1:{puerto}/").read().decode()

@@ -8,8 +8,8 @@ Qué hace, en un hilo aparte del bot:
 2. **Entradas al radar**: la primera vez que una moneda cruza 30k, 100k o 500k USD de market
    cap se anota una entrada con su ficha (edad, fase, redes, creador, copia de un ganador,
    velocidad, narrativas). Cada entrada abre una operación SOMBRA con salida escalonada
-   (1/3 en x3, 1/3 en x10, el resto con trailing del 50 %), stop −60 % y máximo 7 días.
-3. **Autopsia**: a los 7 días cada entrada recibe su etiqueta según el máximo que alcanzó
+   (1/3 en x3, 1/3 en x10, el resto con trailing del 50 %), stop −60 % y máximo 3 días.
+3. **Autopsia**: a las 72 horas cada entrada recibe su etiqueta según el máximo que alcanzó
    después de entrar: x100, x10 (= ganador), x3, lateral o muerta (≤ 0,1×).
 4. **Patrón (grafo)**: cada entrada se une a sus vecinos más parecidos entre las ya
    etiquetadas (k-NN sobre la ficha) y al historial de su creador. La nota de parecido = cuánto
@@ -50,6 +50,7 @@ GT = "https://api.geckoterminal.com/api/v2"
 GT_DEXES = ("pump-fun", "pumpswap")  # curva de pump.fun y su DEX tras graduarse
 NIVELES = (30_000, 100_000, 500_000)
 MIN_MC_FOTO = 10_000
+MADURA_S = 72 * 3600  # las memecoins hacen su subida en las primeras 24–48 h: se etiqueta a las 72 h
 MAX_MC = 1e9  # ninguna moneda de pump.fun vale más: un fdv así es un dato roto de GeckoTerminal
 
 
@@ -119,7 +120,7 @@ class Escalera:
     tramos: tuple = ((3.0, 1 / 3), (10.0, 1 / 3))  # múltiplo, fracción vendida
     trail: float = 0.5
     stop: float = 0.6
-    max_dias: float = 7.0
+    max_dias: float = 3.0
 
 
 def avanzar(entrada: float, pico: float, resto: float, cobrado: float, txs: int, precio: float,
@@ -616,6 +617,11 @@ class Radar:
             self.db.commit()
 
     # ---- capital de papel (solo señales ACTIVAS)
+    def estado_señal(self, estrategia: str) -> str | None:
+        with self.lock:
+            r = self.db.execute("SELECT estado FROM señal_estado WHERE estrategia=?", (estrategia,)).fetchone()
+        return r[0] if r else None
+
     def activas(self) -> set[str]:
         return {r[0] for r in self.db.execute("SELECT estrategia FROM señal_estado WHERE estado='activa'")}
 
@@ -679,7 +685,7 @@ class Radar:
     def aprender(self, ahora: int) -> None:
         with self.lock:
             for rid, mint, ts, mc, nivel in self.db.execute(
-                    "SELECT id, mint, ts, mc, nivel FROM radar WHERE maduro=0 AND ts<=?", (ahora - 7 * DIA,)).fetchall():
+                    "SELECT id, mint, ts, mc, nivel FROM radar WHERE maduro=0 AND ts<=?", (ahora - MADURA_S,)).fetchall():
                 mx = self.db.execute("SELECT MAX(mc) FROM pf_fotos WHERE mint=? AND ts>=?", (mint, ts)).fetchone()[0]
                 mult = max((mx or mc) / mc, self.db.execute("SELECT max_mult FROM radar WHERE id=?", (rid,)).fetchone()[0])
                 ult = self.db.execute("SELECT mc FROM pf_coins WHERE mint=?", (mint,)).fetchone()
