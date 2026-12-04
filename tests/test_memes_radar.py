@@ -191,6 +191,18 @@ def test_otros_lanzadores():
                 "relationships": {"base_token": {"data": {"id": f"solana_{mint}"}}, "dex": {"data": {"id": dex}}}}
     bonk = Radar.normalizar(Radar.desde_gt(pool("letsbonk-fun", "PERRO / SOL", "Xbonk", "8000")))
     assert bonk["entra"] and not bonk["complete"]  # curva de otro lanzador: entra aunque la liquidez sea baja
-    ray = Radar.normalizar(Radar.desde_gt(pool("raydium-cpmm", "GATO / SOL", "Xray", "500")))
+    ray = Radar.normalizar(Radar.desde_gt(pool("raydium", "GATO / SOL", "Xray", "500")))
     assert ray["entra"] is False  # graduada fuera de pump.fun sin liquidez real
     assert Radar.desde_gt(pool("raydium", "USDC / SOL", "Xusdc", "9e6")) is None
+
+
+def test_solo_lanzamientos_nuevos(tmp_path):
+    r = Radar(tmp_path, FakePF(), None)
+    ahora = 1_800_000_000
+    vieja = {"mint": "BOMEpump", "symbol": "BOME", "usd_market_cap": 31_000, "complete": True,
+             "created_timestamp": ahora - 400 * DIA}
+    assert r.ciclo([vieja], ahora=ahora) == 0  # moneda establecida: no es un lanzamiento
+    assert Radar.normalizar({"mint": "SAFEx", "usd_market_cap": 6e7, "complete": False, "_liq": "1e6"}) is None
+    near = {"attributes": {"address": "P", "name": "wNEAR / SOL", "fdv_usd": "9e6", "reserve_in_usd": "1e6"},
+            "relationships": {"base_token": {"data": {"id": "solana_Xn"}}, "dex": {"data": {"id": "raydium"}}}}
+    assert Radar.desde_gt(near) is None

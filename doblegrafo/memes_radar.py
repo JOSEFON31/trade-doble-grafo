@@ -51,14 +51,16 @@ GT = "https://api.geckoterminal.com/api/v2"
 # Curvas de lanzamiento (el precio lo fija el programa: no hay pool que vaciar) y DEX donde se gradúan.
 CURVAS = ("pump-fun", "letsbonk-fun", "raydium-launchlab", "meteora-dbc", "boop-fun", "moonshot", "bags-fm",
           "stonkfun")
-GRADUADAS = ("pumpswap", "raydium-cpmm", "raydium", "meteora-damm-v2", "meteora")
+GRADUADAS = ("pumpswap", "raydium",  # en GeckoTerminal los CPMM salen como "raydium"
+             "meteora-damm-v2", "meteora")
 GT_DEXES = CURVAS + GRADUADAS
 FIJOS = ("pump-fun", "pumpswap")  # se leen siempre; los demás por turnos para no gastar el límite de GeckoTerminal
-POR_TURNOS = ("letsbonk-fun", "raydium-launchlab", "meteora-dbc", "raydium-cpmm", "meteora-damm-v2", "bags-fm")
+POR_TURNOS = ("letsbonk-fun", "raydium-launchlab", "meteora-dbc", "raydium", "meteora-damm-v2", "bags-fm")
 NIVELES = (30_000, 100_000, 500_000)
 MIN_MC_FOTO = 10_000
 MADURA_S = 72 * 3600  # las memecoins hacen su subida en las primeras 24–48 h: se etiqueta a las 72 h
 MAX_MC = 1e9  # ninguna moneda de pump.fun vale más: un fdv así es un dato roto de GeckoTerminal
+MAX_EDAD_S = 7 * 86400  # el radar busca lanzamientos: BOME o USELESS ya no lo son
 MIN_LIQ_AJENA = 20_000  # token no lanzado en pump.fun: solo entra con liquidez real en su pool
 MIN_LIQ_VIVA = 2_000  # pool graduado con menos que esto = vaciado: lo que se puede cobrar es ~su liquidez
 
@@ -115,7 +117,9 @@ def conectar(ruta: Path) -> sqlite3.Connection:
 
 def limpiar_ajenas(db: sqlite3.Connection) -> None:
     """Borra lo que entró antes del filtro: market cap imposible (pools vaciados con fdv de miles de millones)."""
-    malas = [r[0] for r in db.execute("SELECT mint FROM pf_coins WHERE max_mc>?", (MAX_MC,))]
+    malas = [r[0] for r in db.execute(
+        "SELECT mint FROM pf_coins WHERE max_mc>? OR (complete=0 AND max_mc>500000) "
+        "OR (created_ts>0 AND visto_ts-created_ts>?) OR symbol GLOB 'w[A-Z][A-Z]*'", (MAX_MC, MAX_EDAD_S))]
     for m in malas:
         for t in ("pf_coins", "pf_fotos", "radar", "wallet_compras", "pf_pos"):
             db.execute(f"DELETE FROM {t} WHERE mint=?", (m,))
@@ -333,7 +337,8 @@ class Radar:
         if dex not in GT_DEXES or not base.startswith("solana_"):
             return None
         sym = (a.get("name") or "").split(" / ")[0].strip().lstrip("$").upper()
-        if sym in STABLE_OR_MAJOR or "USD" in sym:
+        crudo = (a.get("name") or "").split(" / ")[0].strip().lstrip("$")
+        if sym in STABLE_OR_MAJOR or "USD" in sym or re.fullmatch(r"w[A-Z]{2,}", crudo):  # wNEAR, wBTC...
             return None  # en Raydium/Meteora también hay pools de stablecoins y monedas grandes
         mc = a.get("market_cap_usd") or a.get("fdv_usd")
         tx = ((a.get("transactions") or {}).get("h24") or {})
@@ -361,6 +366,8 @@ class Radar:
         except (TypeError, ValueError):
             liq = None
         curva = not c.get("complete")
+        if curva and mc > 500_000:
+            return None  # ninguna curva de lanzamiento llega a eso sin graduarse: dato roto
         if es_pumpfun(c.get("mint") or "") or c.get("_dex") in CURVAS:
             entra = True  # lanzada en una curva: el programa fija el precio
         else:  # PumpSwap también lista tokens de afuera: muchos son trampas con pools vacíos
@@ -399,7 +406,8 @@ class Radar:
 
     def _procesar(self, c: dict, ahora: int, sol: float) -> int:
         prev = self.db.execute("SELECT max_mc FROM pf_coins WHERE mint=?", (c["mint"],)).fetchone()
-        if prev is None and (c["mc"] < MIN_MC_FOTO or not c.get("entra", True)):
+        if prev is None and (c["mc"] < MIN_MC_FOTO or not c.get("entra", True)
+                         or (c.get("created_ts") and ahora - c["created_ts"] > MAX_EDAD_S)):
             return 0  # basura que nunca pasó por el radar; las que ya seguimos se siguen aunque caigan
         nuevas = 0
         narr = narrativas_de(c["symbol"], c["name"], {"description": c["description"]})

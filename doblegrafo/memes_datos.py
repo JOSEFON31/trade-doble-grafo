@@ -40,7 +40,7 @@ STABLE_OR_MAJOR = {"SOL", "WSOL", "USDC", "USDT", "JUP", "JTO", "PYTH", "RAY", "
                    "HNT", "RENDER", "W", "KMNO", "DRIFT", "TNSR", "ZBTC", "SSOL", "JUPSOL", "USDE", "FDUSD",
                    "ZEC", "HYPE", "JLP", "XRP", "SUI", "BNB", "LINK", "GLDX", "USDG", "MET", "CLOUD"}
 # DEX donde viven los memecoins de Solana (ids de GeckoTerminal; se ignoran los que no existan)
-MEME_DEXES = ("pumpswap", "pump-fun", "raydium", "raydium-clmm", "raydium-cpmm", "meteora", "meteora-damm-v2",
+MEME_DEXES = ("pumpswap", "pump-fun", "raydium", "raydium-clmm", "meteora", "meteora-damm-v2",
               "meteora-dbc", "orca", "raydium-launchlab", "letsbonk-fun", "boop-fun", "moonshot", "bags-fm")
 
 
