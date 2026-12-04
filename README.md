@@ -136,3 +136,44 @@ Descargar históricos reales de un universo de ETFs, correr el walk-forward y, s
 ## Licencia
 
 ARTEX es AGPL-3.0. Aquí no se incluye código suyo, solo se reimplementó la estructura de datos de forma independiente.
+
+## Bot de memecoins en Solana con grafo (`trader-memes`, solo simulación)
+
+Grafo de tokens ↔ narrativas de meme (perros, gatos, ranas, IA, política, Elon, famosos, animales virales, cultura de internet, Solana) ↔ fuentes de atención (Reddit por token y por narrativa, Wikipedia, GDELT si responde) ↔ señales. La arista `señal → narrativa` lleva el **crédito**: retorno medio neto de costos de las compras que esa señal disparó en esa narrativa, aprendido solo con el tramo de entrenamiento y vuelto a medir fuera de muestra. Así se ve qué noticias o memes movieron el precio de verdad y cuáles no.
+
+```bash
+trader-memes descargar --dias 200 --max-tokens 120   # ~1–2 h (GeckoTerminal pide ~6 s por llamada), ~20–40 MB
+trader-memes backtest                                # entrena en el 60 % inicial y prueba en el 40 % final
+trader-memes recolectar --minutos 15                 # registra pools nuevos según nacen (universo sin sesgo)
+trader-memes completar --dias-min 2                  # baja velas de los recolectados, vivos o muertos
+trader-memes backtest --recolectados                 # backtest sobre ese universo
+```
+
+Datos en `~/.trader/memes` (cámbialo con `MEMES_DATOS`). Fuentes gratuitas sin clave: GeckoTerminal (velas por hora ~6–7 meses, por día ~1 año; info anti-rug), arctic-shift (Reddit histórico: se baja el subreddit completo y se cuentan menciones en local), Wikimedia pageviews y GDELT (a menudo vacío).
+
+Costos que se cobran siempre: 0,25 % de comisión del DEX por lado, impacto de un pool x·y=k (tamaño / (liquidez/2)), 0,5 % de slippage por latencia por lado, gaps en los stops y 0,10 USD de priority fee + Jito por transacción (`--fee-fijo`). Filtros anti-rug: mint y freeze authority revocadas, top 10 holders ≤ 50 %, creador ≤ 10 %, sin honeypot, liquidez mínima.
+
+**Resultado (2026-12-02, detalle en `docs/resultados_memes.md`):** fuera de muestra no le gana al azar (percentil ~0,41 en los tres escenarios de fee); el +1.264 % dentro de muestra es sobreajuste.
+
+**Límites (honestos):** el universo histórico son tokens vivos hoy (sesgo de supervivencia; la mayoría de memecoins muere o es rug pull), y los filtros anti-rug miran el estado actual del token. Por eso el informe compara contra entradas al azar en los mismos tokens y da la tasa de rug por operación que bastaría para borrar la ganancia. En datos de ruido puro (tests) la estrategia queda en el percentil ~0,5 del azar, como debe ser. Nada de esto ejecuta operaciones reales; tampoco hay bundling, sniping de lanzamientos ni nada que mueva el precio.
+
+### Bot en tiempo real (`trader-memes-vivo`)
+
+```bash
+python -m doblegrafo.memes_vivo correr            # bot + recolector + visor en http://127.0.0.1:8787
+python -m doblegrafo.memes_vivo instalar-inicio   # Windows: arranca solo al encender el PC (carpeta Inicio)
+python -m doblegrafo.memes_vivo quitar-inicio
+```
+
+Arranca con 1 SOL **simulado** (modo papel) sobre precios reales: momentum (≥ 15 % en 6 h con volumen ≥ 2×) sobre el grafo de narrativas, salida +300 % / −35 % / 72 h, 10 % por operación (precios revisados cada minuto), hasta 4 posiciones. Si momentum acumula ≥30 operaciones en sombra con media negativa, deja de comprar y solo mide hasta que vuelva a ganar, anti-rug con top 10 ≤ 70 %. Es la combinación que dio x13 fuera de muestra en el torneo, **sin validar sin sesgo de supervivencia**. El visor solo escucha en 127.0.0.1 y solo puede pausar o reanudar.
+
+**Radar de pump.fun: aprende aunque no compre** (`memes_radar.py`, base `vivo/radar.db`; se apaga con `--sin-radar`). Mientras el bot espera, un segundo hilo:
+
+- Lee pump.fun cada 90 s, tanto monedas en la curva como graduadas. Anota cada moneda la primera vez que pasa 30k, 100k o 500k de market cap, con su ficha: edad, redes, creador y su historial, velocidad, narrativas y si es copia de otro ticker.
+- Abre una **operación en sombra** por cada señal, se compre o no. La salida es escalonada: 1/3 a x3, 1/3 a x10 y el resto con trailing 50 %, con stop −60 % y un máximo de 3 días. Cuenta los costos de la curva (1,25 % más impacto) o de la DEX. Las monedas que mueren y salen del feed se consultan una por una para cerrar su sombra (si no, solo cerrarían las ganadoras).
+- Acepta monedas lanzadas en pump.fun (mint `…pump`) y tokens de otro origen en PumpSwap solo si su pool tiene ≥ 20k USD de liquidez y un market cap ≤ 100× esa liquidez. Un pool graduado con menos de 2k USD cuenta como vaciado: su "subida" no se puede cobrar. Los x1.000 que dan los pools vacíos son trampas.
+- A las 72 horas hace la **autopsia**: x100, x10 (ganadora), x3, lateral o muerta. Con eso entrena un patrón k-NN (lift frente a la tasa base) y muestra en el visor las que **se escaparon** con sus "gemelos" del pasado.
+- Lleva un **grafo de wallets**: las que compraron antes de que el radar viera la moneda. Una wallet cuenta como ganadora con ≥3 monedas, ≥40 % de acierto y racha ≥2, sin contar al creador. Copiar llega tarde y los insiders pueden vender encima de los que copian, así que esta señal también tiene que ganarse su crédito en sombra.
+- Una señal solo pasa a **activa** con ≥30 sombras cerradas en 30 días, media positiva y mejor que `radar_base` (comprar todo lo que entra al radar). Entonces compra en papel el 3 % del capital, hasta 6 posiciones. También mide en sombra las señales por hora del bot (momentum, contagio, etc.).
+
+**Modo real (apagado por defecto).** `python -m doblegrafo.memes_vivo plantilla-real` crea `vivo/real.ejemplo.json`. Solo se activa si lo renombras a `real.json`, pones `"activar": true`, escribes la frase exacta `ENTIENDO QUE PUEDO PERDER TODO` y apuntas `keypair` a tu archivo de llave local (formato Solana CLI); además hace falta `pip install solders`. Compra y vende vía Jupiter firmando en tu PC; nunca usa más de `max_sol` y deja de abrir posiciones si pierde más de `max_perdida_dia` en el día. La llave nunca sale de tu PC: no la pongas en el repo ni la pegues en ningún chat. Usa una wallet aparte con solo lo que estés dispuesto a perder.

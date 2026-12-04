@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bot memecoins</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--tx:#1d1d1b;--mut:#6b6b66;--bd:#e3e2dc;--ok:#1f8a4c;--bad:#c2410c;--acc:#4f46e5;--warn:#b45309}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--tx:#ececea;--mut:#9b9b95;--bd:#33332f;--ok:#4ade80;--bad:#fb923c;--acc:#a5b4fc;--warn:#fbbf24}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:16px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
+h1{font-size:18px;margin:0}h2{font-size:14px;margin:0 0 8px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.badge{padding:3px 10px;border-radius:999px;font-weight:700;font-size:12px}
+.papel{background:color-mix(in srgb,var(--acc) 15%,transparent);color:var(--acc)}.real{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--bad)}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:12px;overflow-x:auto}
+.kpi .v{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.kpi .l{color:var(--mut);font-size:12px}
+.pos{color:var(--ok)}.neg{color:var(--bad)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd);white-space:nowrap}th{color:var(--mut);font-weight:600;font-size:12px}
+.two{display:grid;gap:12px;grid-template-columns:1fr 1fr}@media (max-width:820px){.two{grid-template-columns:1fr}}
+button{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:7px 14px;font:inherit;cursor:pointer}
+.mut{color:var(--mut)}.small{font-size:12px}svg text{fill:var(--tx);font-size:11px}
+.warnbox{border-left:3px solid var(--warn);padding:8px 12px;background:color-mix(in srgb,var(--warn) 8%,transparent);border-radius:6px;margin-bottom:12px;font-size:13px}
+</style>
+</head>
+<body><main>
+<header>
+  <div style="display:flex;gap:10px;align-items:center"><h1>Bot de memecoins · Solana</h1><span id="modo" class="badge papel">PAPEL</span></div>
+  <div style="display:flex;gap:8px;align-items:center"><span id="act" class="mut small"></span><button id="pausa">Pausar</button></div>
+</header>
+<div class="warnbox" id="aviso">Estrategia momentum sin validar sin sesgo de supervivencia. Los memecoins pueden irse a cero.</div>
+<div class="grid">
+  <div class="card kpi"><div class="l">Capital (SOL)</div><div class="v" id="eqsol">–</div><div class="l" id="eqx"></div></div>
+  <div class="card kpi"><div class="l">Capital (USD)</div><div class="v" id="equsd">–</div><div class="l" id="sol"></div></div>
+  <div class="card kpi"><div class="l">Operaciones cerradas</div><div class="v" id="nops">–</div><div class="l" id="acierto"></div></div>
+  <div class="card kpi"><div class="l">Posiciones abiertas</div><div class="v" id="nab">–</div><div class="l" id="caja"></div></div>
+</div>
+<div class="card"><h2>Capital en SOL</h2><svg id="curva" width="100%" height="200" role="img" aria-label="curva de capital"></svg></div>
+<div class="card"><h2>Grafo: narrativas ↔ tokens vigilados</h2><div class="small mut" style="margin-bottom:6px">Verde = pasa anti-rug · gris = excluido · borde grueso = señal en la última hora · ● = posición abierta</div><svg id="grafo" width="100%" height="420"></svg></div>
+<section id="radar" hidden>
+<div class="card"><h2>Radar pump.fun · aprende aunque no compre</h2>
+  <div class="small mut" id="rinfo" style="margin-bottom:8px"></div>
+  <div class="grid" style="margin-bottom:0">
+    <div class="kpi"><div class="l">Monedas vistas</div><div class="v" id="rvis">–</div></div>
+    <div class="kpi"><div class="l">Entradas al radar</div><div class="v" id="rent">–</div><div class="l" id="rmad"></div></div>
+    <div class="kpi"><div class="l">Ganadoras (≥10x)</div><div class="v" id="rgan">–</div><div class="l" id="rtasa"></div></div>
+    <div class="kpi"><div class="l">Wallets ganadoras</div><div class="v" id="rwal">–</div><div class="l" id="rpat"></div></div>
+  </div>
+</div>
+<div class="card"><h2>Se escaparon (≥10x en 14 días) y sus gemelos</h2><div class="small mut" style="margin-bottom:6px">Gemelos = monedas pasadas con la ficha más parecida y cuánto llegaron a multiplicar. Si los gemelos también ganaron, el patrón sirve.</div><table id="tesc"></table></div>
+<div class="two">
+  <div class="card"><h2>Señales en sombra (30 días)</h2><div class="small mut" style="margin-bottom:6px">Solo compra con señales <b>activas</b>: ≥30 operaciones en sombra, media positiva y mejor que comprar todo lo del radar.</div><table id="tsom"></table></div>
+  <div class="card"><h2>Wallets con racha</h2><div class="small mut" style="margin-bottom:6px">Compraron antes de que el radar viera la moneda. Ganadora = ≥3 monedas, ≥40 % de acierto y racha ≥2.</div><table id="twal"></table></div>
+</div>
+<div class="two">
+  <div class="card"><h2>Posiciones pump.fun (papel)</h2><table id="tpf"></table></div>
+  <div class="card"><h2>Radar reciente</h2><table id="trad"></table></div>
+</div>
+</section>
+<div class="two">
+  <div class="card"><h2>Posiciones abiertas</h2><table id="tab"></table></div>
+  <div class="card"><h2>Señales recientes</h2><table id="tsen"></table></div>
+</div>
+<div class="card"><h2>Operaciones cerradas</h2><table id="tcer"></table></div>
+<div class="card"><h2>Registro</h2><table id="tev"></table></div>
+<div class="card small mut" id="estr"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const f=(x,d=2)=>x==null?'–':Number(x).toLocaleString('es',{maximumFractionDigits:d,minimumFractionDigits:d});
+const hora=ts=>ts?new Date(ts*1000).toLocaleString('es',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'–';
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let pausado=false;
+function tabla(el,cab,filas){el.innerHTML='<tr>'+cab.map(c=>`<th>${c}</th>`).join('')+'</tr>'+(filas.length?filas.map(r=>'<tr>'+r.map(c=>`<td>${c}</td>`).join('')+'</tr>').join(''):`<tr><td colspan="${cab.length}" class="mut">Nada todavía</td></tr>`)}
+function curva(pts,ini){const s=$('curva'),W=s.clientWidth||800,H=200,p=28;if(pts.length<2){s.innerHTML=`<text x="10" y="20" class="mut">Esperando datos…</text>`;return}
+ const xs=pts.map(r=>r[0]),ys=pts.map(r=>r[2]);const x0=Math.min(...xs),x1=Math.max(...xs);let y0=Math.min(...ys,ini||ys[0]),y1=Math.max(...ys,ini||ys[0]);if(y1-y0<1e-9){y1+=.01;y0-=.01}
+ const X=x=>p+(x-x0)/(x1-x0||1)*(W-2*p),Y=y=>H-p-(y-y0)/(y1-y0)*(H-2*p);
+ const d=pts.map((r,i)=>(i?'L':'M')+X(r[0]).toFixed(1)+','+Y(r[2]).toFixed(1)).join('');
+ const col=ys[ys.length-1]>=(ini||ys[0])?'var(--ok)':'var(--bad)';
+ s.innerHTML=`<line x1="${p}" x2="${W-p}" y1="${Y(ini)}" y2="${Y(ini)}" stroke="var(--bd)" stroke-dasharray="4 4"/><text x="${p}" y="${Y(ini)-4}">inicio ${f(ini,3)}</text><path d="${d}" fill="none" stroke="${col}" stroke-width="2"/><text x="${W-p}" y="${Y(ys[ys.length-1])-6}" text-anchor="end">${f(ys[ys.length-1],3)} SOL</text>`}
+function grafo(vig,sen,ab){const s=$('grafo'),W=s.clientWidth||900;const narr=[...new Set(vig.flatMap(v=>JSON.parse(v.narrativas||'[]')).filter(n=>n!=='memes_general'))];
+ const H=Math.max(200,Math.max(vig.length,narr.length)*18+30);s.setAttribute('height',H);
+ const recientes=new Set(sen.filter(x=>Date.now()/1000-x.ts<3700).map(x=>x.symbol)),abiertos=new Set(ab.map(a=>a.symbol));
+ const ny=i=>20+i*(H-40)/Math.max(1,narr.length-1),ty=i=>20+i*(H-40)/Math.max(1,vig.length-1),xn=W*0.22,xt=W*0.7;let o='';
+ vig.forEach((v,i)=>JSON.parse(v.narrativas||'[]').forEach(n=>{const j=narr.indexOf(n);if(j>=0)o+=`<line x1="${xn}" y1="${ny(j)}" x2="${xt}" y2="${ty(i)}" stroke="var(--bd)"/>`}));
+ narr.forEach((n,j)=>o+=`<circle cx="${xn}" cy="${ny(j)}" r="6" fill="var(--acc)"/><text x="${xn-10}" y="${ny(j)+4}" text-anchor="end">${esc(n)}</text>`);
+ vig.forEach((v,i)=>{const ok=v.antirug==='ok';o+=`<circle cx="${xt}" cy="${ty(i)}" r="5" fill="${ok?'var(--ok)':'var(--mut)'}" stroke="var(--tx)" stroke-width="${recientes.has(v.symbol)?2.5:0}"/><text x="${xt+10}" y="${ty(i)+4}">${abiertos.has(v.symbol)?'● ':''}${esc(v.symbol)} <tspan class="mut" fill="var(--mut)">liq ${f(v.liq/1000,0)}k${ok?'':' · '+esc(v.antirug)}</tspan></text>`});
+ s.innerHTML=o||'<text x="10" y="20">Esperando el primer ciclo (cada hora)…</text>'}
+const corto=w=>w.length>10?w.slice(0,4)+'…'+w.slice(-4):w;
+const mc=x=>x>=1e6?f(x/1e6,1)+'M':f(x/1e3,0)+'k';
+const EST={activa:'pos',apagada:'neg',prueba:'mut',referencia:'mut'};
+function radar(r){if(!r){$('radar').hidden=true;return}$('radar').hidden=false;
+ $('rvis').textContent=r.monedas_vistas;$('rent').textContent=r.entradas;$('rmad').textContent=`${r.maduras} ya maduraron (72 h)`;
+ $('rgan').textContent=r.ganadoras;$('rtasa').textContent=r.maduras?`${f(100*r.ganadoras/r.maduras,1)} % de las maduras`:'';
+ $('rwal').textContent=r.wallets_ganadoras;$('rpat').textContent=r.patron_listo?'patrón entrenado':'patrón aún sin datos suficientes';
+ $('rinfo').textContent='Mira pump.fun cada 90 s (en la curva y graduadas). Anota cada moneda al pasar 30k, 100k y 500k de market cap y simula una compra en sombra con salida escalonada (1/3 a x3, 1/3 a x10, resto con trailing 50 %, stop −60 %, máx. 3 días). A las 72 h hace la autopsia.';
+ tabla($('tesc'),['Token','Visto a','Fase','Llegó a','¿Compró?','Gemelos'],r.escapados.map(x=>[esc(x.symbol),mc(x.mc),esc(x.fase),`<span class="pos">x${f(x.max_mult,1)}</span>`,x.compro?'sí':'no',esc(x.gemelos.join(' · ')||'–')]));
+ const ab=r.sombras_abiertas||{};
+ tabla($('tsom'),['Señal','Estado','Cerradas','Abiertas','Media','Acierto'],r.señales.map(s=>[esc(s.estrategia),`<span class="${EST[s.estado]||''}">${esc(s.estado)}</span>`,s.n,ab[s.estrategia]||0,`<span class="${s.media>=0?'pos':'neg'}">${f(100*s.media,1)} %</span>`,f(100*s.acierto,0)+' %']));
+ tabla($('twal'),['Wallet','Monedas','Aciertos','Racha','Mejor','¿Ganadora?'],r.wallets.map(w=>[`<span title="${esc(w.wallet)}">${esc(corto(w.wallet))}</span>`,w.monedas,w.aciertos,w.racha,w.mejor_racha,w.ganadora?'<span class="pos">sí</span>':'no']));
+ tabla($('tpf'),['Token','Desde','USD','Cobrado','Estado'],r.pf_posiciones.map(p=>[esc(p.symbol),hora(p.ts),f(p.usd),f(p.cobrado_usd),esc(p.estado==='abierta'?`abierta (${f(100*p.resto,0)} % queda)`:p.motivo)]));
+ tabla($('trad'),['Hora','Token','Nivel','Fase','Señales','Máx.'],r.radar.slice(0,20).map(x=>[hora(x.ts),esc(x.symbol),mc(x.nivel),esc(x.fase),esc(JSON.parse(x.señales).filter(s=>s!=='radar_base').join(', ')||'–'),'x'+f(x.max_mult,1)]));}
+async function cargar(){try{const r=await fetch('/api/estado',{cache:'no-store'});const e=await r.json();
+ pausado=e.pausado;$('pausa').textContent=pausado?'Reanudar':'Pausar';$('modo').textContent=(e.modo==='real'?'REAL':'PAPEL')+(pausado?' · PAUSADO':'');$('modo').className='badge '+(e.modo==='real'?'real':'papel');
+ const x=e.capital_ini_sol?e.equity_sol/e.capital_ini_sol:null;$('eqsol').textContent=f(e.equity_sol,3);$('eqx').innerHTML=x?`<span class="${x>=1?'pos':'neg'}">x${f(x,2)}</span> desde ${f(e.capital_ini_sol,3)} SOL · ${hora(e.inicio_ts)}`:'';
+ $('equsd').textContent='$'+f(e.equity_usd);$('sol').textContent='1 SOL = $'+f(e.sol_usd);
+ const c=e.cerradas,g=c.filter(t=>t.usd_salida>t.usd).length;$('nops').textContent=c.length;$('acierto').textContent=c.length?`acierto ${f(100*g/c.length,0)} %`:'';
+ $('nab').textContent=e.abiertas.length;$('caja').textContent='en caja $'+f(e.caja_usd);
+ curva(e.curva,e.capital_ini_sol);grafo(e.vigilados,e.senales,e.abiertas);
+ tabla($('tab'),['Token','Desde','USD','Entrada','Narrativas'],e.abiertas.map(a=>[esc(a.symbol),hora(a.abierta_ts),f(a.usd),f(a.precio_entrada,8),esc(JSON.parse(a.narrativas||'[]').join(', '))]));
+ tabla($('tsen'),['Hora','Token','Señales','¿Compró?'],e.senales.slice(0,20).map(s=>[hora(s.ts),esc(s.symbol),esc(JSON.parse(s.señales).join(', ')),s.actuo?'sí':'no']));
+ tabla($('tcer'),['Token','Entrada','Salida','USD','Resultado','Motivo'],c.map(t=>{const r=t.usd?t.usd_salida/t.usd-1:0;return[esc(t.symbol),hora(t.abierta_ts),hora(t.cerrada_ts),f(t.usd),`<span class="${r>=0?'pos':'neg'}">${f(100*r,1)} %</span>`,esc(t.motivo)]}));
+ tabla($('tev'),['Hora','Tipo','Mensaje'],e.eventos.map(v=>[hora(v.ts),esc(v.nivel),esc(v.msg)]));
+ const st=e.estrategia;$('estr').textContent=`Estrategia: ${st.entrada}; toma de ganancia +${st.tp*100} %, stop −${st.sl*100} %, máximo ${st.horas} h; ${st.frac*100} % del capital por operación, hasta ${st.max_pos} posiciones; anti-rug: mint/freeze revocadas, top 10 ≤ ${st.max_top10} %, creador ≤ 10 %.`;
+ radar(e.radar);
+ $('act').textContent='actualizado '+new Date().toLocaleTimeString('es');}catch(err){$('act').textContent='sin conexión con el bot'}}
+$('pausa').onclick=async()=>{await fetch(pausado?'/api/reanudar':'/api/pausar',{method:'POST'});cargar()};
+cargar();setInterval(cargar,30000);
+</script>
+</body></html>
