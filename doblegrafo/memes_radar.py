@@ -44,10 +44,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .memes import NARRATIVAS, GENERICA, narrativas_de
+from .memes_datos import STABLE_OR_MAJOR
 
 PF = "https://frontend-api-v3.pump.fun"
 GT = "https://api.geckoterminal.com/api/v2"
-GT_DEXES = ("pump-fun", "pumpswap")  # curva de pump.fun y su DEX tras graduarse
+# Curvas de lanzamiento (el precio lo fija el programa: no hay pool que vaciar) y DEX donde se gradúan.
+CURVAS = ("pump-fun", "letsbonk-fun", "raydium-launchlab", "meteora-dbc", "boop-fun", "moonshot", "bags-fm",
+          "stonkfun")
+GRADUADAS = ("pumpswap", "raydium-cpmm", "raydium", "meteora-damm-v2", "meteora")
+GT_DEXES = CURVAS + GRADUADAS
+FIJOS = ("pump-fun", "pumpswap")  # se leen siempre; los demás por turnos para no gastar el límite de GeckoTerminal
+POR_TURNOS = ("letsbonk-fun", "raydium-launchlab", "meteora-dbc", "raydium-cpmm", "meteora-damm-v2", "bags-fm")
 NIVELES = (30_000, 100_000, 500_000)
 MIN_MC_FOTO = 10_000
 MADURA_S = 72 * 3600  # las memecoins hacen su subida en las primeras 24–48 h: se etiqueta a las 72 h
@@ -259,6 +266,7 @@ class Radar:
         self.http = http
         self.gt = gt  # Http de GeckoTerminal (el del bot: comparten el límite de ritmo)
         self._ultimo_gt = 0
+        self._turno = 0
         self._trades_gt_ciclo = 0
         self.bot = bot
         self.pausa_s = pausa_s
@@ -296,10 +304,14 @@ class Radar:
         return list(vistos.values())
 
     def leer_gt(self) -> list[dict]:
-        """Monedas de pump.fun vistas por GeckoTerminal: pools nuevos y los más activos en la curva y en PumpSwap.
+        """Monedas vistas por GeckoTerminal: pools nuevos y los más activos de pump.fun, PumpSwap y, por turnos,
+        de otros lanzadores (bonk, LaunchLab, Meteora DBC...) y de las DEX donde se gradúan.
         No trae redes ni creador: esas monedas solo pueden disparar señales de patrón, wallets o radar_base."""
         urls = [(f"{GT}/networks/solana/new_pools", {"page": 1})]
-        urls += [(f"{GT}/networks/solana/dexes/{d}/pools", {"page": 1, "sort": "h24_tx_count_desc"}) for d in GT_DEXES]
+        turno = POR_TURNOS[self._turno % len(POR_TURNOS)]
+        self._turno += 1
+        urls += [(f"{GT}/networks/solana/dexes/{d}/pools", {"page": 1, "sort": "h24_tx_count_desc"})
+                 for d in FIJOS + (turno,)]
         out = []
         for url, q in urls:
             try:
@@ -320,6 +332,9 @@ class Radar:
         base = (((rel.get("base_token") or {}).get("data") or {}).get("id") or "")
         if dex not in GT_DEXES or not base.startswith("solana_"):
             return None
+        sym = (a.get("name") or "").split(" / ")[0].strip().lstrip("$").upper()
+        if sym in STABLE_OR_MAJOR or "USD" in sym:
+            return None  # en Raydium/Meteora también hay pools de stablecoins y monedas grandes
         mc = a.get("market_cap_usd") or a.get("fdv_usd")
         tx = ((a.get("transactions") or {}).get("h24") or {})
         nombre = (a.get("name") or "").split(" / ")[0].strip()
@@ -328,7 +343,7 @@ class Radar:
         except ValueError:
             ct = 0
         return {"mint": base[7:], "symbol": nombre, "name": nombre, "usd_market_cap": mc,
-                "complete": dex != "pump-fun", "created_timestamp": ct, "pool_address": a.get("address") or "",
+                "complete": dex not in CURVAS, "_dex": dex, "created_timestamp": ct, "pool_address": a.get("address") or "",
                 "_liq": a.get("reserve_in_usd"), "_compradores": tx.get("buyers"), "_vendedores": tx.get("sellers"),
                 "_fuente": "gt"}
 
@@ -346,8 +361,8 @@ class Radar:
         except (TypeError, ValueError):
             liq = None
         curva = not c.get("complete")
-        if es_pumpfun(c.get("mint") or ""):
-            entra = True
+        if es_pumpfun(c.get("mint") or "") or c.get("_dex") in CURVAS:
+            entra = True  # lanzada en una curva: el programa fija el precio
         else:  # PumpSwap también lista tokens de afuera: muchos son trampas con pools vacíos
             entra = liq is not None and liq >= MIN_LIQ_AJENA and mc <= 100 * liq
             if liq is None:

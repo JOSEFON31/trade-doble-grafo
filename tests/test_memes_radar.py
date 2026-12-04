@@ -182,3 +182,15 @@ def test_momentum_se_apaga_si_pierde_en_sombra(tmp_path):
     r.cerrar_sombras_gt({f"p{i}": (0.5, 1e5) for i in range(30)}, t + 3600)  # todas al stop
     r.aprender(t + 7200)
     assert r.estado_señal("momentum") == "apagada"
+
+
+def test_otros_lanzadores():
+    def pool(dex, name, mint, liq):
+        return {"attributes": {"address": "P", "name": name, "fdv_usd": "40000", "reserve_in_usd": liq,
+                               "pool_created_at": "2026-12-03T01:00:00Z"},
+                "relationships": {"base_token": {"data": {"id": f"solana_{mint}"}}, "dex": {"data": {"id": dex}}}}
+    bonk = Radar.normalizar(Radar.desde_gt(pool("letsbonk-fun", "PERRO / SOL", "Xbonk", "8000")))
+    assert bonk["entra"] and not bonk["complete"]  # curva de otro lanzador: entra aunque la liquidez sea baja
+    ray = Radar.normalizar(Radar.desde_gt(pool("raydium-cpmm", "GATO / SOL", "Xray", "500")))
+    assert ray["entra"] is False  # graduada fuera de pump.fun sin liquidez real
+    assert Radar.desde_gt(pool("raydium", "USDC / SOL", "Xusdc", "9e6")) is None
