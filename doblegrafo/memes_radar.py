@@ -52,6 +52,8 @@ NIVELES = (30_000, 100_000, 500_000)
 MIN_MC_FOTO = 10_000
 MADURA_S = 72 * 3600  # las memecoins hacen su subida en las primeras 24–48 h: se etiqueta a las 72 h
 MAX_MC = 1e9  # ninguna moneda de pump.fun vale más: un fdv así es un dato roto de GeckoTerminal
+MIN_LIQ_AJENA = 20_000  # token no lanzado en pump.fun: solo entra con liquidez real en su pool
+MIN_LIQ_VIVA = 2_000  # pool graduado con menos que esto = vaciado: lo que se puede cobrar es ~su liquidez
 
 
 def es_pumpfun(mint: str) -> bool:
@@ -105,8 +107,8 @@ def conectar(ruta: Path) -> sqlite3.Connection:
 
 
 def limpiar_ajenas(db: sqlite3.Connection) -> None:
-    """Borra lo que entró antes del filtro: tokens que no son de pump.fun o con market cap imposible."""
-    malas = [r[0] for r in db.execute("SELECT mint FROM pf_coins WHERE mint NOT LIKE '%pump' OR max_mc>?", (MAX_MC,))]
+    """Borra lo que entró antes del filtro: market cap imposible (pools vaciados con fdv de miles de millones)."""
+    malas = [r[0] for r in db.execute("SELECT mint FROM pf_coins WHERE max_mc>?", (MAX_MC,))]
     for m in malas:
         for t in ("pf_coins", "pf_fotos", "radar", "wallet_compras", "pf_pos"):
             db.execute(f"DELETE FROM {t} WHERE mint=?", (m,))
@@ -319,6 +321,7 @@ class Radar:
         if dex not in GT_DEXES or not base.startswith("solana_"):
             return None
         mc = a.get("market_cap_usd") or a.get("fdv_usd")
+        tx = ((a.get("transactions") or {}).get("h24") or {})
         nombre = (a.get("name") or "").split(" / ")[0].strip()
         try:
             ct = calendar.timegm(time.strptime((a.get("pool_created_at") or "")[:19], "%Y-%m-%dT%H:%M:%S"))
@@ -326,6 +329,7 @@ class Radar:
             ct = 0
         return {"mint": base[7:], "symbol": nombre, "name": nombre, "usd_market_cap": mc,
                 "complete": dex != "pump-fun", "created_timestamp": ct, "pool_address": a.get("address") or "",
+                "_liq": a.get("reserve_in_usd"), "_compradores": tx.get("buyers"), "_vendedores": tx.get("sellers"),
                 "_fuente": "gt"}
 
     @staticmethod
@@ -335,15 +339,28 @@ class Radar:
             mc = float(mc)
         except (TypeError, ValueError):
             return None
-        if not es_pumpfun(c.get("mint") or "") or not 0 < mc <= MAX_MC:
+        if not 0 < mc <= MAX_MC:
             return None
+        try:
+            liq = float(c["_liq"]) if c.get("_liq") is not None else None
+        except (TypeError, ValueError):
+            liq = None
+        curva = not c.get("complete")
+        if es_pumpfun(c.get("mint") or ""):
+            entra = True
+        else:  # PumpSwap también lista tokens de afuera: muchos son trampas con pools vacíos
+            entra = liq is not None and liq >= MIN_LIQ_AJENA and mc <= 100 * liq
+            if liq is None:
+                return None
+        if liq is not None and not curva and liq < MIN_LIQ_VIVA:
+            mc = min(mc, liq)  # pool vaciado: el salto de precio no se puede cobrar
         ct = c.get("created_timestamp") or 0
         return {"mint": c["mint"], "symbol": (c.get("symbol") or "?")[:20], "name": (c.get("name") or "")[:60],
                 "creator": c.get("creator") or "", "created_ts": int(ct / 1000) if ct > 1e11 else int(ct),
                 "twitter": c.get("twitter"), "telegram": c.get("telegram"), "website": c.get("website"),
                 "description": (c.get("description") or "")[:300], "complete": bool(c.get("complete")),
                 "pool": c.get("pool_address") or c.get("raydium_pool") or "", "mc": mc,
-                "_fuente": c.get("_fuente", "pf")}
+                "liq": liq, "entra": entra, "_fuente": c.get("_fuente", "pf")}
 
     # ---- un ciclo
     def ciclo(self, monedas: list[dict] | None = None, ahora: int | None = None) -> int:
@@ -367,7 +384,7 @@ class Radar:
 
     def _procesar(self, c: dict, ahora: int, sol: float) -> int:
         prev = self.db.execute("SELECT max_mc FROM pf_coins WHERE mint=?", (c["mint"],)).fetchone()
-        if prev is None and c["mc"] < MIN_MC_FOTO:
+        if prev is None and (c["mc"] < MIN_MC_FOTO or not c.get("entra", True)):
             return 0  # basura que nunca pasó por el radar; las que ya seguimos se siguen aunque caigan
         nuevas = 0
         narr = narrativas_de(c["symbol"], c["name"], {"description": c["description"]})
@@ -436,10 +453,14 @@ class Radar:
                 j = self.gt.get_json(f"{GT}/networks/solana/tokens/multi/{','.join(lote)}", {"include": "top_pools"})
             except Exception:  # noqa: BLE001
                 j = None
-            dex_de = {}
+            dex_de, liq_de = {}, {}
             for inc in (j or {}).get("included") or []:
                 d = (((inc.get("relationships") or {}).get("dex") or {}).get("data") or {}).get("id")
                 dex_de[inc.get("id")] = d
+                try:
+                    liq_de[inc.get("id")] = float((inc.get("attributes") or {}).get("reserve_in_usd"))
+                except (TypeError, ValueError):
+                    pass
             vistos = set()
             for it in (j or {}).get("data") or []:
                 a = it.get("attributes") or {}
@@ -459,6 +480,9 @@ class Radar:
                         continue
                     vistos.add(m)
                     completa = bool(fila[1]) or any(dex_de.get(p) == "pumpswap" for p in pools)
+                    liqs = [liq_de[p] for p in pools if p in liq_de]
+                    if completa and liqs and max(liqs) < MIN_LIQ_VIVA:
+                        mc = min(mc, max(liqs))  # le vaciaron el pool: cuenta como muerta
                     c = {"mint": m, "symbol": fila[0], "mc": mc, "complete": completa, "pool": fila[2]}
                     self.db.execute("UPDATE pf_coins SET mc=?, mc_ts=?, complete=?, max_mc=MAX(max_mc, ?) WHERE mint=?",
                                     (mc, ahora, int(completa), mc, m))

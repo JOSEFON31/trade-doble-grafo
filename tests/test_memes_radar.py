@@ -148,6 +148,8 @@ def test_respaldo_geckoterminal(tmp_path):
     assert r.db.execute("SELECT wallet FROM wallet_compras").fetchall() == [("W9",)]
     ficha = json.loads(r.db.execute("SELECT ficha FROM radar").fetchone()[0])
     assert ficha["sin_datos_pf"] == 1 and ficha["creador_n"] == 0
+    vaciado = Radar.normalizar({"mint": "M1pump", "usd_market_cap": 5e6, "complete": True, "_liq": "0.5"})
+    assert vaciado["mc"] == 0.5  # le sacaron la liquidez: el salto no se puede cobrar
     gt.mc = 400_000.0  # sale del feed pero GeckoTerminal sigue viéndola, ya graduada
     r.refrescar_olvidadas(ahora + 3600, 150.0)
     fila = r.db.execute("SELECT mc, complete FROM pf_coins WHERE mint='M1pump'").fetchone()
@@ -157,7 +159,11 @@ def test_respaldo_geckoterminal(tmp_path):
 
 def test_descarta_tokens_ajenos_y_fdv_absurdo(tmp_path):
     r = Radar(tmp_path, FakePF(), None)
-    assert Radar.normalizar({"mint": "So1aNaRaro", "usd_market_cap": 40_000}) is None  # no es de pump.fun
+    assert Radar.normalizar({"mint": "So1aNaRaro", "usd_market_cap": 40_000}) is None  # sin dato de liquidez
+    trampa = {"mint": "HOPEraro", "usd_market_cap": 30_000, "complete": True, "_liq": "0.0002"}
+    assert Radar.normalizar(trampa)["entra"] is False  # pool vacío: no entra al radar
+    real = {"mint": "PQCraro", "usd_market_cap": 669_000, "complete": True, "_liq": "200000"}
+    assert Radar.normalizar(real)["entra"] is True  # token de afuera con liquidez real (como PQC Panic)
     assert Radar.normalizar({"mint": "Xpump", "usd_market_cap": 5.4e9}) is None  # fdv roto
     assert Radar.normalizar({"mint": "Xpump", "usd_market_cap": 40_000})["mc"] == 40_000
     # lo que entró antes del filtro se borra al abrir la base
