@@ -53,13 +53,13 @@ def coin(mint, mc, t, gana, complete=False):
 
 
 def lote(r, pf, prefijo, n, t0):
-    ganan = {f"{prefijo}{i}" for i in range(n) if i % 4 == 0}
+    ganan = {f"{prefijo}{i}pump" for i in range(n) if i % 4 == 0}
     pf.ganadoras |= ganan
     pf.t = t0
-    r.ciclo([coin(f"{prefijo}{i}", 31_000, t0, f"{prefijo}{i}" in ganan) for i in range(n)], ahora=t0)
+    r.ciclo([coin(f"{prefijo}{i}pump", 31_000, t0, f"{prefijo}{i}pump" in ganan) for i in range(n)], ahora=t0)
     pf.t = t0 + 3600
     r.ciclo([coin(m, 450_000 if m in ganan else 1_500, t0 + 3600, m in ganan, complete=m in ganan)
-             for m in (f"{prefijo}{i}" for i in range(n))], ahora=t0 + 3600)
+             for m in (f"{prefijo}{i}pump" for i in range(n))], ahora=t0 + 3600)
     # a los 3 días los ganadores bajan: el trailing cierra lo que quedaba
     r.ciclo([coin(m, 150_000, t0 + 3 * DIA, True, True) for m in ganan], ahora=t0 + 3 * DIA)
     return ganan
@@ -123,12 +123,12 @@ class FakeGT:
         pool = {"id": "solana_P1", "type": "pool",
                 "attributes": {"address": "P1", "name": "GATO / SOL", "market_cap_usd": None,
                                "fdv_usd": str(self.mc), "pool_created_at": "2026-12-03T01:00:00Z"},
-                "relationships": {"base_token": {"data": {"id": "solana_M1"}},
+                "relationships": {"base_token": {"data": {"id": "solana_M1pump"}},
                                   "dex": {"data": {"id": "pump-fun"}}}}
         if "/new_pools" in url or "/dexes/" in url:
             return {"data": [pool]}
         if "/tokens/multi/" in url:
-            return {"data": [{"attributes": {"address": "M1", "fdv_usd": str(self.mc)},
+            return {"data": [{"attributes": {"address": "M1pump", "fdv_usd": str(self.mc)},
                               "relationships": {"top_pools": {"data": [{"id": "solana_P2"}]}}}],
                     "included": [{"id": "solana_P2", "relationships": {"dex": {"data": {"id": "pumpswap"}}}}]}
         if url.endswith("/trades"):
@@ -142,7 +142,7 @@ def test_respaldo_geckoterminal(tmp_path):
     r = Radar(tmp_path, FakePF(), FakeBot(), gt=gt)
     r.http.get_json = lambda url, params=None, data=None: None  # pump.fun caído (404)
     monedas = r.leer_pumpfun()
-    assert [m["mint"] for m in monedas] == ["M1"] and monedas[0]["complete"] is False
+    assert [m["mint"] for m in monedas] == ["M1pump"] and monedas[0]["complete"] is False
     ahora = 1_796_266_800  # 2026-12-03 03:00 UTC
     assert r.ciclo(monedas, ahora=ahora) == 1  # entra al radar a 30k
     assert r.db.execute("SELECT wallet FROM wallet_compras").fetchall() == [("W9",)]
@@ -150,6 +150,19 @@ def test_respaldo_geckoterminal(tmp_path):
     assert ficha["sin_datos_pf"] == 1 and ficha["creador_n"] == 0
     gt.mc = 400_000.0  # sale del feed pero GeckoTerminal sigue viéndola, ya graduada
     r.refrescar_olvidadas(ahora + 3600, 150.0)
-    fila = r.db.execute("SELECT mc, complete FROM pf_coins WHERE mint='M1'").fetchone()
+    fila = r.db.execute("SELECT mc, complete FROM pf_coins WHERE mint='M1pump'").fetchone()
     assert fila == (400_000.0, 1)
     assert r.db.execute("SELECT max_mult FROM radar").fetchone()[0] >= 10
+
+
+def test_descarta_tokens_ajenos_y_fdv_absurdo(tmp_path):
+    r = Radar(tmp_path, FakePF(), None)
+    assert Radar.normalizar({"mint": "So1aNaRaro", "usd_market_cap": 40_000}) is None  # no es de pump.fun
+    assert Radar.normalizar({"mint": "Xpump", "usd_market_cap": 5.4e9}) is None  # fdv roto
+    assert Radar.normalizar({"mint": "Xpump", "usd_market_cap": 40_000})["mc"] == 40_000
+    # lo que entró antes del filtro se borra al abrir la base
+    r.db.execute("INSERT INTO pf_coins (mint, max_mc) VALUES ('HOPEraro', 3e9)")
+    r.db.execute("INSERT INTO radar (mint, symbol, nivel, ts, mc) VALUES ('HOPEraro', 'HOPE', 30000, 1, 30000)")
+    r.db.commit()
+    r2 = Radar(tmp_path, FakePF(), None)
+    assert r2.db.execute("SELECT COUNT(*) FROM radar").fetchone()[0] == 0

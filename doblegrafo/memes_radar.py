@@ -50,6 +50,13 @@ GT = "https://api.geckoterminal.com/api/v2"
 GT_DEXES = ("pump-fun", "pumpswap")  # curva de pump.fun y su DEX tras graduarse
 NIVELES = (30_000, 100_000, 500_000)
 MIN_MC_FOTO = 10_000
+MAX_MC = 1e9  # ninguna moneda de pump.fun vale más: un fdv así es un dato roto de GeckoTerminal
+
+
+def es_pumpfun(mint: str) -> bool:
+    """Las monedas lanzadas en pump.fun tienen mint terminado en "pump". En PumpSwap también hay pools de
+    otros tokens, a veces con fdv absurdo (miles de millones): esos no son del radar."""
+    return bool(mint) and mint.endswith("pump")
 DIA = 86400
 
 SCHEMA = """
@@ -92,7 +99,18 @@ def conectar(ruta: Path) -> sqlite3.Connection:
     db = sqlite3.connect(ruta, timeout=30, check_same_thread=False)
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript(SCHEMA)
+    limpiar_ajenas(db)
     return db
+
+
+def limpiar_ajenas(db: sqlite3.Connection) -> None:
+    """Borra lo que entró antes del filtro: tokens que no son de pump.fun o con market cap imposible."""
+    malas = [r[0] for r in db.execute("SELECT mint FROM pf_coins WHERE mint NOT LIKE '%pump' OR max_mc>?", (MAX_MC,))]
+    for m in malas:
+        for t in ("pf_coins", "pf_fotos", "radar", "wallet_compras", "pf_pos"):
+            db.execute(f"DELETE FROM {t} WHERE mint=?", (m,))
+        db.execute("DELETE FROM sombra WHERE mint=? AND fuente='pf'", (m,))
+    db.commit()
 
 
 # ================================================================ salida escalonada (común)
@@ -316,6 +334,8 @@ class Radar:
             mc = float(mc)
         except (TypeError, ValueError):
             return None
+        if not es_pumpfun(c.get("mint") or "") or not 0 < mc <= MAX_MC:
+            return None
         ct = c.get("created_timestamp") or 0
         return {"mint": c["mint"], "symbol": (c.get("symbol") or "?")[:20], "name": (c.get("name") or "")[:60],
                 "creator": c.get("creator") or "", "created_ts": int(ct / 1000) if ct > 1e11 else int(ct),
@@ -426,6 +446,8 @@ class Radar:
                 try:
                     mc = float(a.get("market_cap_usd") or a.get("fdv_usd"))
                 except (TypeError, ValueError):
+                    continue
+                if not 0 < mc <= MAX_MC:
                     continue
                 pools = [p.get("id") for p in (((it.get("relationships") or {}).get("top_pools") or {})
                                               .get("data") or [])]
