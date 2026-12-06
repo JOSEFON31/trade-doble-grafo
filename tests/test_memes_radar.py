@@ -206,3 +206,13 @@ def test_solo_lanzamientos_nuevos(tmp_path):
     near = {"attributes": {"address": "P", "name": "wNEAR / SOL", "fdv_usd": "9e6", "reserve_in_usd": "1e6"},
             "relationships": {"base_token": {"data": {"id": "solana_Xn"}}, "dex": {"data": {"id": "raydium"}}}}
     assert Radar.desde_gt(near) is None
+
+
+def test_autopsia_pool_vaciado_es_muerta(tmp_path):
+    r = Radar(tmp_path, FakePF(), None)
+    t = 1_800_000_000
+    r.db.execute("INSERT INTO pf_coins (mint, symbol, mc, complete) VALUES ('QTCx', 'QTC', 34, 1)")
+    r.db.execute("INSERT INTO radar (mint, symbol, nivel, ts, mc, ficha, max_mult) "
+                 "VALUES ('QTCx', 'QTC', 30000, ?, 30000, '{}', 27.7)", (t,))
+    r.aprender(t + 4 * DIA)
+    assert r.db.execute("SELECT etiqueta, max_mult FROM radar").fetchone() == ("muerta", 1.0)

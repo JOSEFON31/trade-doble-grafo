@@ -736,7 +736,10 @@ class Radar:
                 mx = self.db.execute("SELECT MAX(mc) FROM pf_fotos WHERE mint=? AND ts>=?", (mint, ts)).fetchone()[0]
                 mult = max((mx or mc) / mc, self.db.execute("SELECT max_mult FROM radar WHERE id=?", (rid,)).fetchone()[0])
                 ult = self.db.execute("SELECT mc FROM pf_coins WHERE mint=?", (mint,)).fetchone()
-                if mult >= 100:
+                vaciado = ult and ult[0] < MIN_LIQ_VIVA and not es_pumpfun(mint)
+                if vaciado:  # token de afuera al que le sacaron el pool: el pico no se podía cobrar
+                    mult, et = min(mult, 1.0), "muerta"
+                elif mult >= 100:
                     et = "x100"
                 elif mult >= 10:
                     et = "x10"
