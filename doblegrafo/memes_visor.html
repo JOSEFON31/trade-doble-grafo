@@ -58,6 +58,16 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-
   </div>
   <div class="two"><table id="rnab"></table><table id="rnult"></table></div>
 </div>
+<div class="card"><h2>Cartera rápida · pump.fun recién lanzadas (papel, 10 SOL)</h2>
+  <div class="small mut" id="rpreg" style="margin-bottom:8px"></div>
+  <div class="grid" style="margin-bottom:8px">
+    <div class="kpi"><div class="l">Total (SOL)</div><div class="v" id="rptot">–</div><div class="l" id="rpx"></div></div>
+    <div class="kpi"><div class="l">Caja</div><div class="v" id="rpcaja">–</div><div class="l" id="rpvig"></div></div>
+    <div class="kpi"><div class="l">Cerradas</div><div class="v" id="rpcer">–</div><div class="l" id="rpgan"></div></div>
+    <div class="kpi"><div class="l">Abiertas</div><div class="v" id="rpab">–</div></div>
+  </div>
+  <div class="two"><table id="rpabt"></table><table id="rpult"></table></div>
+</div>
 <div class="card"><h2>Se escaparon (≥10x en 14 días) y sus gemelos</h2><div class="small mut" style="margin-bottom:6px">Gemelos = monedas pasadas con la ficha más parecida y cuánto llegaron a multiplicar. Si los gemelos también ganaron, el patrón sirve.</div><table id="tesc"></table></div>
 <div class="two">
   <div class="card"><h2>Señales en sombra (30 días)</h2><div class="small mut" style="margin-bottom:6px">Solo compra con señales <b>activas</b>: ≥30 operaciones en sombra, media positiva y mejor que comprar todo lo del radar.</div><table id="tsom"></table></div>
@@ -109,6 +119,11 @@ function radar(r){if(!r){$('radar').hidden=true;return}$('radar').hidden=false;
   $('rncaja').textContent=f(rn.caja,3);$('rncer').textContent=rn.cerradas;$('rngan').textContent=rn.cerradas?`${rn.ganadoras} con ganancia`:'';$('rnmej').textContent='x'+f(rn.mejor_mult,1);
   tabla($('rnab'),['Abierta','Desde','Etapa','Valor','Cobrado','Máx.'],rn.abiertas.slice(0,20).map(p=>[esc(p.symbol),hora(p.ts),esc(p.etapa),f(p.valor,3),f(p.cobrado,3),'x'+f(p.max_mult,1)]));
   tabla($('rnult'),['Cerrada','Salida','Cobró','Máx.','Motivo'],rn.ultimas.map(p=>[esc(p.symbol),hora(p.ts_salida),`<span class="${p.cobrado>=p.sol?'pos':'neg'}">${f(p.cobrado,3)}</span>`,'x'+f(p.max_mult,1),esc(p.motivo)]));}
+ const rp=r.rapida;if(rp){$('rptot').textContent=f(rp.total,3);const px=rp.total/rp.capital_ini;$('rpx').innerHTML=`<span class="${px>=1?'pos':'neg'}">x${f(px,2)}</span> desde ${f(rp.capital_ini,0)} SOL`;
+  $('rpcaja').textContent=f(rp.caja,3);$('rpvig').textContent=`${rp.vigilados} monedas vigiladas`;$('rpcer').textContent=rp.cerradas;$('rpgan').textContent=rp.cerradas?`${rp.ganadoras} con ganancia`:'';$('rpab').textContent=rp.abiertas.length;
+  $('rpreg').textContent=`Entrada: ${rp.reglas.entrada}. Salida: ${rp.reglas.salida}. Revisa cada ~90 s: llega tarde frente a los bots de pump.fun.`;
+  tabla($('rpabt'),['Abierta','Desde','Valor','Mult.'],rp.abiertas.map(p=>[esc(p.symbol),hora(p.ts),f(p.valor,3),'x'+f(p.mult,2)]));
+  tabla($('rpult'),['Cerrada','Entró','Salió','Cobró','Mult.','Motivo'],rp.ultimas.map(p=>[esc(p.symbol),hora(p.ts),hora(p.ts_salida),`<span class="${p.cobrado>=p.sol?'pos':'neg'}">${f(p.cobrado,3)}</span>`,'x'+f(p.mult,2),esc(p.motivo)]));}
  tabla($('tesc'),['Token','Visto a','Fase','Llegó a','¿Compró?','Gemelos'],r.escapados.map(x=>[esc(x.symbol),mc(x.mc),esc(x.fase),`<span class="pos">x${f(x.max_mult,1)}</span>`,x.compro?'sí':'no',esc(x.gemelos.join(' · ')||'–')]));
  const ab=r.sombras_abiertas||{};
  tabla($('tsom'),['Señal','Estado','Cerradas','Abiertas','Media','Acierto'],r.señales.map(s=>[esc(s.estrategia),`<span class="${EST[s.estado]||''}">${esc(s.estado)}</span>`,s.n,ab[s.estrategia]||0,`<span class="${s.media>=0?'pos':'neg'}">${f(100*s.media,1)} %</span>`,f(100*s.acierto,0)+' %']));

@@ -45,6 +45,7 @@ from pathlib import Path
 
 from .memes import NARRATIVAS, GENERICA, narrativas_de
 from .memes_datos import STABLE_OR_MAJOR
+from .memes_rapida import Rapida
 
 PF = "https://frontend-api-v3.pump.fun"
 GT = "https://api.geckoterminal.com/api/v2"
@@ -300,6 +301,7 @@ class Radar:
         self.pausa_s = pausa_s
         self.esc = esc or Escalera()
         self.db = conectar(carpeta / "radar.db")
+        self.rapida = Rapida(self.db, gt, costo=costo_ida_vuelta)  # cartera rápida (papel), ver memes_rapida
         self.lock = threading.RLock()
         self.patron = Patron()
         self._ultima_foto: dict[str, int] = {}
@@ -346,6 +348,10 @@ class Radar:
                 j = self.gt.get_json(url, q)
             except Exception:  # noqa: BLE001
                 continue
+            if url.endswith("/new_pools"):
+                with self.lock:
+                    self.rapida.ver_nuevos((j or {}).get("data") or [], int(time.time()))
+                    self.db.commit()
             for it in (j or {}).get("data") or []:
                 c = self.desde_gt(it)
                 if c:
@@ -428,6 +434,9 @@ class Radar:
                     "AND p.mc_ts<? ORDER BY r.etapa, r.ts DESC LIMIT 60", (ahora - 60,))]
             if mints:
                 self._refrescar_gt(mints, ahora, sol)
+        if self.gt and monedas is None:  # cartera rápida: una llamada a pools/multi por ciclo
+            with self.lock:
+                self.rapida.ciclo(ahora, sol)
         if ahora - self._ultimo_aprendizaje >= 3600:
             self.refrescar_olvidadas(ahora, sol)
             self.aprender(ahora)
@@ -945,4 +954,4 @@ class Radar:
                 "pf_posiciones": pos, "monedas_vistas": q("SELECT COUNT(*) FROM pf_coins")[0][0],
                 "entradas": tot[0], "maduras": tot[1] or 0, "ganadoras": tot[2] or 0,
                 "patron_listo": len(self.patron.X) >= 100 and sum(self.patron.y) >= 5,
-                "recien_nacida": self.rn_estado_json()}
+                "recien_nacida": self.rn_estado_json(), "rapida": self.rapida.estado_json()}
