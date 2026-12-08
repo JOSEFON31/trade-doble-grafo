@@ -29,7 +29,7 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-
   <div style="display:flex;gap:10px;align-items:center"><h1>Bot de memecoins · Solana</h1><span id="modo" class="badge papel">PAPEL</span></div>
   <div style="display:flex;gap:8px;align-items:center"><span id="act" class="mut small"></span><button id="pausa">Pausar</button></div>
 </header>
-<div class="warnbox" id="aviso">Estrategia momentum sin validar sin sesgo de supervivencia. Los memecoins pueden irse a cero.</div>
+<div class="warnbox" id="aviso">Modo papel. Compras por momentum apagadas (solo se miden en sombra). Los memecoins pueden irse a cero.</div>
 <div class="grid">
   <div class="card kpi"><div class="l">Capital (SOL)</div><div class="v" id="eqsol">–</div><div class="l" id="eqx"></div></div>
   <div class="card kpi"><div class="l">Capital (USD)</div><div class="v" id="equsd">–</div><div class="l" id="sol"></div></div>
@@ -47,6 +47,16 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-
     <div class="kpi"><div class="l">Ganadoras (≥10x)</div><div class="v" id="rgan">–</div><div class="l" id="rtasa"></div></div>
     <div class="kpi"><div class="l">Wallets ganadoras</div><div class="v" id="rwal">–</div><div class="l" id="rpat"></div></div>
   </div>
+</div>
+<div class="card"><h2>Cartera recién nacida · 10 SOL simulados</h2>
+  <div class="small mut" style="margin-bottom:8px">0,5 SOL en cada moneda de pump.fun que pasa 30k con menos de 2 h de vida. Al duplicar vende el 75 %; el 25 % queda como lotería (se cobra si cae a la mitad después de hacer ≥20x). Antes de duplicar sale en −50 % o a las 72 h.</div>
+  <div class="grid" style="margin-bottom:8px">
+    <div class="kpi"><div class="l">Total (SOL)</div><div class="v" id="rntot">–</div><div class="l" id="rnx"></div></div>
+    <div class="kpi"><div class="l">Caja</div><div class="v" id="rncaja">–</div></div>
+    <div class="kpi"><div class="l">Cerradas</div><div class="v" id="rncer">–</div><div class="l" id="rngan"></div></div>
+    <div class="kpi"><div class="l">Mejor múltiplo</div><div class="v" id="rnmej">–</div></div>
+  </div>
+  <div class="two"><table id="rnab"></table><table id="rnult"></table></div>
 </div>
 <div class="card"><h2>Se escaparon (≥10x en 14 días) y sus gemelos</h2><div class="small mut" style="margin-bottom:6px">Gemelos = monedas pasadas con la ficha más parecida y cuánto llegaron a multiplicar. Si los gemelos también ganaron, el patrón sirve.</div><table id="tesc"></table></div>
 <div class="two">
@@ -95,6 +105,10 @@ function radar(r){if(!r){$('radar').hidden=true;return}$('radar').hidden=false;
  $('rgan').textContent=r.ganadoras;$('rtasa').textContent=r.maduras?`${f(100*r.ganadoras/r.maduras,1)} % de las maduras`:'';
  $('rwal').textContent=r.wallets_ganadoras;$('rpat').textContent=r.patron_listo?'patrón entrenado':'patrón aún sin datos suficientes';
  $('rinfo').textContent='Mira pump.fun cada 90 s (en la curva y graduadas). Anota cada moneda al pasar 30k, 100k y 500k de market cap y simula una compra en sombra con salida escalonada (1/3 a x3, 1/3 a x10, resto con trailing 50 %, stop −60 %, máx. 3 días). A las 72 h hace la autopsia.';
+ const rn=r.recien_nacida;if(rn){$('rntot').textContent=f(rn.total,3);const rx=rn.total/rn.capital_ini;$('rnx').innerHTML=`<span class="${rx>=1?'pos':'neg'}">x${f(rx,2)}</span> desde ${f(rn.capital_ini,0)} SOL`;
+  $('rncaja').textContent=f(rn.caja,3);$('rncer').textContent=rn.cerradas;$('rngan').textContent=rn.cerradas?`${rn.ganadoras} con ganancia`:'';$('rnmej').textContent='x'+f(rn.mejor_mult,1);
+  tabla($('rnab'),['Abierta','Desde','Etapa','Valor','Cobrado','Máx.'],rn.abiertas.slice(0,20).map(p=>[esc(p.symbol),hora(p.ts),esc(p.etapa),f(p.valor,3),f(p.cobrado,3),'x'+f(p.max_mult,1)]));
+  tabla($('rnult'),['Cerrada','Salida','Cobró','Máx.','Motivo'],rn.ultimas.map(p=>[esc(p.symbol),hora(p.ts_salida),`<span class="${p.cobrado>=p.sol?'pos':'neg'}">${f(p.cobrado,3)}</span>`,'x'+f(p.max_mult,1),esc(p.motivo)]));}
  tabla($('tesc'),['Token','Visto a','Fase','Llegó a','¿Compró?','Gemelos'],r.escapados.map(x=>[esc(x.symbol),mc(x.mc),esc(x.fase),`<span class="pos">x${f(x.max_mult,1)}</span>`,x.compro?'sí':'no',esc(x.gemelos.join(' · ')||'–')]));
  const ab=r.sombras_abiertas||{};
  tabla($('tsom'),['Señal','Estado','Cerradas','Abiertas','Media','Acierto'],r.señales.map(s=>[esc(s.estrategia),`<span class="${EST[s.estado]||''}">${esc(s.estado)}</span>`,s.n,ab[s.estrategia]||0,`<span class="${s.media>=0?'pos':'neg'}">${f(100*s.media,1)} %</span>`,f(100*s.acierto,0)+' %']));

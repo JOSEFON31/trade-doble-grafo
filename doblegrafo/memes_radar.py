@@ -104,7 +104,30 @@ CREATE TABLE IF NOT EXISTS pf_pos (
     resto REAL DEFAULT 1, cobrado_usd REAL DEFAULT 0, estado TEXT DEFAULT 'abierta', ts_salida INTEGER,
     motivo TEXT, señales TEXT
 );
+CREATE TABLE IF NOT EXISTS rn_pos (
+    id INTEGER PRIMARY KEY, mint TEXT UNIQUE, symbol TEXT, ts INTEGER, sol REAL, entrada REAL, fase TEXT,
+    resto REAL DEFAULT 1, cobrado REAL DEFAULT 0, pico REAL, max_mult REAL DEFAULT 1, etapa TEXT DEFAULT 'inicial',
+    estado TEXT DEFAULT 'abierta', ts_salida INTEGER, motivo TEXT
+);
+CREATE TABLE IF NOT EXISTS rn_estado (k TEXT PRIMARY KEY, v REAL);
 """
+
+
+@dataclass
+class RecienNacida:
+    """Cartera simulada (sin dinero) pedida por Juan el 2026-12-08: cada moneda de pump.fun que pasa 30k
+    con menos de 2 h de vida recibe 0,5 SOL de una cartera de 10 SOL. Al duplicar vende el 75 %; el 25 %
+    restante queda como billete de lotería por si hace x100 o x1000."""
+    capital: float = 10.0
+    apuesta: float = 0.5
+    max_edad_h: float = 2.0
+    venta_2x: float = 0.75
+    stop: float = 0.5          # antes de duplicar: sale si cae a la mitad
+    horas_sin_2x: float = 72   # o si en 3 días no duplicó
+    loteria_trail_desde: float = 20.0  # la lotería solo se protege si ya hizo ≥20x: vende si cae 50 % del pico
+    loteria_dias: float = 30
+    muerta: float = 0.02       # mc < 2 % de la entrada: se da por perdida
+
 
 
 def conectar(ruta: Path) -> sqlite3.Connection:
@@ -271,6 +294,7 @@ class Radar:
         self.gt = gt  # Http de GeckoTerminal (el del bot: comparten el límite de ritmo)
         self._ultimo_gt = 0
         self._turno = 0
+        self.rn = RecienNacida()
         self._trades_gt_ciclo = 0
         self.bot = bot
         self.pausa_s = pausa_s
@@ -397,6 +421,13 @@ class Radar:
                 if c:
                     nuevas += self._procesar(c, ahora, sol)
             self.db.commit()
+        if self.gt:  # cartera recién nacida: precio cada ciclo (90 s), no cada hora, para que el stop sirva
+            with self.lock:
+                mints = [r[0] for r in self.db.execute(
+                    "SELECT r.mint FROM rn_pos r JOIN pf_coins p ON p.mint=r.mint WHERE r.estado='abierta' "
+                    "AND p.mc_ts<? ORDER BY r.etapa, r.ts DESC LIMIT 60", (ahora - 60,))]
+            if mints:
+                self._refrescar_gt(mints, ahora, sol)
         if ahora - self._ultimo_aprendizaje >= 3600:
             self.refrescar_olvidadas(ahora, sol)
             self.aprender(ahora)
@@ -547,7 +578,84 @@ class Radar:
                             "VALUES (?,?,?,?,?,?,?,?)", (f"{s}@{nivel // 1000}k", "pf", c["mint"], c["symbol"],
                                                          fase, ahora, c["mc"], c["mc"]))
         self.quizas_comprar(c, señales, nivel, fase, ahora, sol)
+        if nivel == NIVELES[0] and es_pumpfun(c["mint"]) and f["edad_h"] < self.rn.max_edad_h:
+            self.rn_abrir(c, fase, ahora, sol)
         return 1
+
+    # ---- cartera simulada "recién nacida" (10 SOL, 0,5 por moneda)
+    def rn_caja(self) -> float:
+        r = self.db.execute("SELECT v FROM rn_estado WHERE k='caja'").fetchone()
+        if r is None:
+            self.db.execute("INSERT INTO rn_estado VALUES ('caja', ?)", (self.rn.capital,))
+            self.db.execute("INSERT OR IGNORE INTO rn_estado VALUES ('inicio', ?)", (time.time(),))
+            return self.rn.capital
+        return r[0]
+
+    def rn_abrir(self, c, fase, ahora, sol_usd):
+        caja = self.rn_caja()
+        if caja < self.rn.apuesta or self.db.execute("SELECT 1 FROM rn_pos WHERE mint=?", (c["mint"],)).fetchone():
+            return
+        costo = costo_ida_vuelta(fase, self.rn.apuesta * sol_usd, c["mc"], sol_usd) / 2
+        entrada = c["mc"] * (1 + costo)
+        self.db.execute("INSERT INTO rn_pos (mint, symbol, ts, sol, entrada, fase, pico) VALUES (?,?,?,?,?,?,?)",
+                        (c["mint"], c["symbol"], ahora, self.rn.apuesta, entrada, fase, c["mc"]))
+        self.db.execute("UPDATE rn_estado SET v=v-? WHERE k='caja'", (self.rn.apuesta,))
+
+    def rn_actualizar(self, c, ahora, sol_usd):
+        e = self.rn
+        for pid, ts, sol, entrada, resto, cobrado, pico, mx, etapa in self.db.execute(
+                "SELECT id, ts, sol, entrada, resto, cobrado, pico, max_mult, etapa FROM rn_pos "
+                "WHERE estado='abierta' AND mint=?", (c["mint"],)).fetchall():
+            m = c["mc"] / entrada
+            pico, mx = max(pico, c["mc"]), max(mx, m)
+            fase = "curva" if not c["complete"] else "graduada"
+            neto = 1 - costo_ida_vuelta(fase, sol * resto * m * sol_usd, c["mc"], sol_usd) / 2
+            vende, motivo = 0.0, None
+            if etapa == "inicial":
+                if m >= 2:
+                    vende, etapa = e.venta_2x, "loteria"
+                elif m <= e.stop:
+                    vende, motivo = resto, "stop"
+                elif ahora - ts >= e.horas_sin_2x * 3600:
+                    vende, motivo = resto, "sin duplicar en 72 h"
+            else:
+                if m <= e.muerta:
+                    vende, motivo, neto = resto, "lotería perdida", 0.0
+                elif mx >= e.loteria_trail_desde and c["mc"] <= pico * 0.5:
+                    vende, motivo = resto, f"lotería cobrada (pico x{mx:.0f})"
+                elif ahora - ts >= e.loteria_dias * DIA:
+                    vende, motivo = resto, "lotería vencida (30 días)"
+            if vende:
+                cobro = sol * vende * m * neto
+                cobrado += cobro
+                resto -= vende
+                self.db.execute("UPDATE rn_estado SET v=v+? WHERE k='caja'", (cobro,))
+            if motivo or resto <= 1e-9:
+                self.db.execute("UPDATE rn_pos SET resto=0, cobrado=?, pico=?, max_mult=?, etapa=?, estado='cerrada', "
+                                "ts_salida=?, motivo=? WHERE id=?", (cobrado, pico, mx, etapa, ahora, motivo, pid))
+            else:
+                self.db.execute("UPDATE rn_pos SET resto=?, cobrado=?, pico=?, max_mult=?, etapa=? WHERE id=?",
+                                (resto, cobrado, pico, mx, etapa, pid))
+
+    def rn_estado_json(self) -> dict:
+        caja = self.rn_caja()
+        abiertas = []
+        valor = 0.0
+        for sym, ts, sol, entrada, resto, cobrado, mx, etapa, mc in self.db.execute(
+                "SELECT r.symbol, r.ts, r.sol, r.entrada, r.resto, r.cobrado, r.max_mult, r.etapa, p.mc FROM rn_pos r "
+                "LEFT JOIN pf_coins p ON p.mint=r.mint WHERE r.estado='abierta' ORDER BY r.ts DESC").fetchall():
+            v = sol * resto * ((mc or entrada) / entrada)
+            valor += v
+            abiertas.append({"symbol": sym, "ts": ts, "valor": v, "cobrado": cobrado, "max_mult": mx, "etapa": etapa})
+        cerr = self.db.execute("SELECT COUNT(*), SUM(cobrado>sol), SUM(cobrado), SUM(sol), MAX(max_mult) "
+                               "FROM rn_pos WHERE estado='cerrada'").fetchone()
+        ult = [dict(zip(("symbol", "ts_salida", "sol", "cobrado", "max_mult", "motivo"), r)) for r in self.db.execute(
+            "SELECT symbol, ts_salida, sol, cobrado, max_mult, motivo FROM rn_pos WHERE estado='cerrada' "
+            "ORDER BY ts_salida DESC LIMIT 20")]
+        return {"capital_ini": self.rn.capital, "caja": caja, "valor_abiertas": valor, "total": caja + valor,
+                "abiertas": abiertas, "cerradas": cerr[0] or 0, "ganadoras": cerr[1] or 0,
+                "cobrado": cerr[2] or 0.0, "invertido_cerradas": cerr[3] or 0.0, "mejor_mult": cerr[4] or 0.0,
+                "ultimas": ult}
 
     def leer_compradores(self, mint: str, ahora: int, limite: int = 200) -> int:
         """Compras públicas de la moneda (wallet, hora, SOL). Solo cuentan las anteriores a `ahora`."""
@@ -695,6 +803,7 @@ class Radar:
                                   f"({', '.join(disparan)})")
 
     def actualizar_posiciones(self, c, ahora, sol):
+        self.rn_actualizar(c, ahora, sol)
         for pid, ts, usd, entrada, pico, resto, cobrado_usd in self.db.execute(
                 "SELECT id, ts, usd, entrada, pico, resto, cobrado_usd FROM pf_pos WHERE estado='abierta' AND mint=?",
                 (c["mint"],)).fetchall():
@@ -835,4 +944,5 @@ class Radar:
                 "wallets_ganadoras": q("SELECT COUNT(*) FROM wallets WHERE ganadora=1")[0][0], "señales": señales, "sombras_abiertas": dict(abiertas_s),
                 "pf_posiciones": pos, "monedas_vistas": q("SELECT COUNT(*) FROM pf_coins")[0][0],
                 "entradas": tot[0], "maduras": tot[1] or 0, "ganadoras": tot[2] or 0,
-                "patron_listo": len(self.patron.X) >= 100 and sum(self.patron.y) >= 5}
+                "patron_listo": len(self.patron.X) >= 100 and sum(self.patron.y) >= 5,
+                "recien_nacida": self.rn_estado_json()}

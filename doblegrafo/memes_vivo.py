@@ -73,6 +73,7 @@ class Config:
         self.max_top10 = kw.get("max_top10", 70.0)
         self.min_liq = kw.get("min_liq", 30_000.0)
         self.vigilar = kw.get("vigilar", 40)          # tokens con velas por hora
+        self.comprar_momentum = kw.get("comprar_momentum", False)  # 2026-12-08: Juan lo apagó; sigue en sombra
         self.tick_min = kw.get("tick_min", 1)         # revisar precios de posiciones (minutos)
         self.recolector = kw.get("recolector", True)
         self.puerto = kw.get("puerto", 8787)
@@ -293,6 +294,9 @@ class Bot:
                         self.radar.sombra_gt(e, tk.mint, tk.symbol, tk.pool, tk.close[-1], int(time.time()))
         self.db.commit()
         cand.sort(key=lambda z: -(z[0].close[-1] / z[0].close[-7]))
+        if cand and not self.cfg.comprar_momentum:
+            self.evento("SEÑAL", f"momentum: {len(cand)} candidatos, solo en sombra (compras apagadas)")
+            cand = []
         if cand and self.radar and self.radar.estado_señal("momentum") == "apagada":
             # obedece a su propio aprendizaje: si momentum pierde en sombra, solo mide y no compra
             self.evento("AVISO", f"momentum apagado por sus resultados en sombra: no compro {len(cand)} candidatos")

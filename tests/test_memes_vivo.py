@@ -45,7 +45,7 @@ class FakeHttp:
 
 def test_bot_papel_compra_vende_y_visor(tmp_path):
     http = FakeHttp()
-    bot = Bot(tmp_path, Config(capital_sol=1.0, recolector=False), http)
+    bot = Bot(tmp_path, Config(capital_sol=1.0, recolector=False, comprar_momentum=True), http)
     assert bot.modo == "papel"
     bot.iniciar_capital()
     assert abs(bot.get("capital_ini_sol") - 1.0) < 1e-9

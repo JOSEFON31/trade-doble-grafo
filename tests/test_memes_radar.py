@@ -216,3 +216,25 @@ def test_autopsia_pool_vaciado_es_muerta(tmp_path):
                  "VALUES ('QTCx', 'QTC', 30000, ?, 30000, '{}', 27.7)", (t,))
     r.aprender(t + 4 * DIA)
     assert r.db.execute("SELECT etiqueta, max_mult FROM radar").fetchone() == ("muerta", 1.0)
+
+
+def test_cartera_recien_nacida(tmp_path):
+    r = Radar(tmp_path, FakePF(), FakeBot())
+    t = 1_800_000_000
+
+    def c(mint, mc, edad_h=0.1, complete=False):
+        return {"mint": mint, "symbol": mint[:4], "name": mint, "creator": "C", "usd_market_cap": mc,
+                "created_timestamp": int((t - edad_h * 3600) * 1000), "complete": complete}
+    # vieja (3 h) no entra; dos recién nacidas sí; una de fuera de pump.fun no
+    r.ciclo([c("Vpump", 31_000, 3), c("Apump", 31_000), c("Bpump", 31_000)], ahora=t)
+    est = r.rn_estado_json()
+    assert len(est["abiertas"]) == 2 and abs(est["caja"] - 9.0) < 1e-9
+    # A duplica: vende el 75 %; B cae a la mitad: stop
+    r.ciclo([c("Apump", 70_000), c("Bpump", 14_000)], ahora=t + 600)
+    est = r.rn_estado_json()
+    assert [a["etapa"] for a in est["abiertas"]] == ["loteria"] and est["cerradas"] == 1
+    # la lotería de A hace x100 y luego cae a la mitad: se cobra
+    r.ciclo([c("Apump", 3_100_000, complete=True)], ahora=t + DIA)
+    r.ciclo([c("Apump", 1_500_000, complete=True)], ahora=t + 2 * DIA)
+    est = r.rn_estado_json()
+    assert est["cerradas"] == 2 and est["total"] > 10 + 0.5 * 0.25 * 40  # la lotería pagó
