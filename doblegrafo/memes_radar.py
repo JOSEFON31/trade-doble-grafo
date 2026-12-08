@@ -578,7 +578,7 @@ class Radar:
                             "VALUES (?,?,?,?,?,?,?,?)", (f"{s}@{nivel // 1000}k", "pf", c["mint"], c["symbol"],
                                                          fase, ahora, c["mc"], c["mc"]))
         self.quizas_comprar(c, señales, nivel, fase, ahora, sol)
-        if nivel == NIVELES[0] and es_pumpfun(c["mint"]) and f["edad_h"] < self.rn.max_edad_h:
+        if nivel == NIVELES[0] and es_pumpfun(c["mint"]) and c.get("created_ts") and f["edad_h"] < self.rn.max_edad_h:
             self.rn_abrir(c, fase, ahora, sol)
         return 1
 
