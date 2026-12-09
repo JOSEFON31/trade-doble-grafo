@@ -44,13 +44,13 @@ def test_entra_por_volumen_y_sale_rapido():
     creado = ahora - 600
     # 1) recién vista, todavía sin volumen: no entra
     gt.pools["A"] = pool_gt("A", "Apump", 9000, 100, 3, 1, 3, creado)
-    gt.pools["B"] = pool_gt("B", "Bpump", 20000, 5000, 60, 10, 40, creado)  # 20000/60 = 333 SOL: muy cerca de graduar
+    gt.pools["B"] = pool_gt("B", "Bpump", 30000, 5000, 60, 10, 40, creado)  # por encima de 25k: tarde
     gt.pools["C"] = pool_gt("C", "Cpump", 9000, 3000, 30, 40, 20, creado)   # más ventas que compras
     assert r.ver_nuevos(list(gt.pools.values()), ahora) == 3
     r.ciclo(ahora, SOL)
     assert gt.llamadas == 1
     assert db.execute("SELECT COUNT(*) FROM rapida_pos").fetchone()[0] == 0
-    # 2) A se activa: 9500 USD (158 SOL, 39 % de la graduación), 2000 USD en 5 min, 30 compras de 20 wallets
+    # 2) A se activa: 9500 USD, 2000 USD en 5 min, 30 compras de 20 wallets
     gt.pools["A"] = pool_gt("A", "Apump", 9500, 2000, 30, 10, 20, creado)
     r.ciclo(ahora + 90, SOL)
     assert db.execute("SELECT symbol FROM rapida_pos").fetchall() == [("TST",)]

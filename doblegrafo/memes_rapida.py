@@ -11,7 +11,7 @@ Cómo funciona:
    comprados, luego los vigilados más activos). Trae el market cap y lo operado en los últimos 5 min.
 3. **Entrada** (0,5 SOL de una cartera de 10 SOL, una vez por moneda) si la moneda:
    - tiene ≤ 60 min de vida y sigue en la curva;
-   - vale entre el 25 % y el 60 % del market cap de graduación (≈ 410 SOL), es decir, lejos de graduarse;
+   - vale entre 5k y 25k USD de market cap, es decir, temprano en la curva;
    - movió ≥ 800 USD y ≥ 15 % de su market cap en 5 min, con ≥ 20 compras de ≥ 12 compradores distintos
      y más compras que ventas (≥ 1,3×), y su precio no viene bajando desde la última mirada.
 4. **Salida rápida**: vende todo a +40 %, a −20 % o a los 20 minutos, lo que llegue primero.
@@ -46,14 +46,13 @@ CREATE TABLE IF NOT EXISTS rapida_estado (k TEXT PRIMARY KEY, v REAL);
 class ReglasRapida:
     capital: float = 10.0
     apuesta: float = 0.5
-    grad_sol: float = 410.0       # market cap (en SOL) al que pump.fun gradúa la curva
-    min_frac: float = 0.25        # entra entre el 25 % ...
-    max_frac: float = 0.60        # ... y el 60 % de la graduación
+    min_mc: float = 5000.0        # USD: entra temprano en la curva (2026-12-09, Juan: rango 5k–25k)
+    max_mc: float = 25000.0
     max_edad_min: float = 60
     min_v5: float = 800.0         # USD operados en 5 min
     min_giro: float = 0.15        # volumen de 5 min / market cap
     min_compras: int = 20
-    min_compradores: int = 12
+    min_compradores: int = 8
     min_ratio: float = 1.3        # compras / ventas
     tp: float = 0.40
     sl: float = 0.20
@@ -158,10 +157,9 @@ class Rapida:
     def señal(self, p: dict, mc_prev: float | None, ahora: int, sol_usd: float) -> str | None:
         """None si entra; si no, el primer motivo por el que no."""
         r = self.r
-        mc_sol = p["mc"] / max(sol_usd, 1)
         if ahora - p["creado_ts"] > r.max_edad_min * 60:
             return "vieja"
-        if not r.min_frac * r.grad_sol <= mc_sol <= r.max_frac * r.grad_sol:
+        if not r.min_mc <= p["mc"] <= r.max_mc:
             return "fuera de rango"
         if p["v5"] < r.min_v5 or p["v5"] < r.min_giro * p["mc"]:
             return "poco volumen"
@@ -234,7 +232,7 @@ class Rapida:
                 "invertido_cerradas": inv or 0.0, "vigilados": self.db.execute(
                     "SELECT COUNT(*) FROM rapida_vigia").fetchone()[0], "ultimas": ult,
                 "reglas": {"entrada": f"pump.fun en la curva, ≤{self.r.max_edad_min:.0f} min, "
-                                      f"{self.r.min_frac:.0%}–{self.r.max_frac:.0%} de la graduación, "
+                                      f"{self.r.min_mc / 1000:.0f}k–{self.r.max_mc / 1000:.0f}k USD de market cap, "
                                       f"≥{self.r.min_v5:.0f} USD y ≥{self.r.min_giro:.0%} del mc en 5 min, "
                                       f"≥{self.r.min_compras} compras de ≥{self.r.min_compradores} wallets, "
                                       f"compras/ventas ≥{self.r.min_ratio}",

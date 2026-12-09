@@ -238,3 +238,18 @@ def test_cartera_recien_nacida(tmp_path):
     r.ciclo([c("Apump", 1_500_000, complete=True)], ahora=t + 2 * DIA)
     est = r.rn_estado_json()
     assert est["cerradas"] == 2 and est["total"] > 10 + 0.5 * 0.25 * 40  # la lotería pagó
+
+
+def test_recien_nacida_exige_liquidez(tmp_path):
+    r = Radar(tmp_path, FakePF(), FakeBot())
+    t = 1_800_000_000
+
+    def c(mint, liq, complete=False):
+        d = {"mint": mint, "symbol": mint[:4], "name": mint, "creator": "C", "usd_market_cap": 40_000,
+             "created_timestamp": int((t - 60) * 1000), "complete": complete}
+        if liq is not None:
+            d["_liq"] = str(liq)
+        return d
+    # Metrav/SONWIZ: pool de PumpSwap casi vacío; graduada sin dato; curva sin dato y curva con liquidez sí entran
+    r.ciclo([c("Mpump", 2_500), c("Gpump", None, complete=True), c("Cpump", None), c("Lpump", 9_000)], ahora=t)
+    assert sorted(a["symbol"] for a in r.rn_estado_json()["abiertas"]) == ["Cpum", "Lpum"]

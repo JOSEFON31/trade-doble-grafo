@@ -128,6 +128,7 @@ class RecienNacida:
     loteria_trail_desde: float = 20.0  # la lotería solo se protege si ya hizo ≥20x: vende si cae 50 % del pico
     loteria_dias: float = 30
     muerta: float = 0.02       # mc < 2 % de la entrada: se da por perdida
+    min_liq: float = 3000.0    # USD de liquidez real para entrar (2026-12-09: Metrav y SONWIZ eran pools vacíos)
 
 
 
@@ -601,6 +602,9 @@ class Radar:
         return r[0]
 
     def rn_abrir(self, c, fase, ahora, sol_usd):
+        liq = c.get("liq")
+        if (liq is not None and liq < self.rn.min_liq) or (liq is None and c.get("complete")):
+            return  # precio sin dinero detrás: no se puede vender a ese precio
         caja = self.rn_caja()
         if caja < self.rn.apuesta or self.db.execute("SELECT 1 FROM rn_pos WHERE mint=?", (c["mint"],)).fetchone():
             return
