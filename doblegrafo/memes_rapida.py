@@ -12,7 +12,7 @@ Cómo funciona:
 3. **Entrada** (0,5 SOL de una cartera de 10 SOL, una vez por moneda) si la moneda:
    - tiene ≤ 60 min de vida y sigue en la curva;
    - vale entre 3k y 25k USD de market cap, es decir, temprano en la curva;
-   - movió ≥ 800 USD y ≥ 15 % de su market cap en 5 min, con ≥ 20 compras de ≥ 12 compradores distintos
+   - movió ≥ 800 USD y ≥ 15 % de su market cap en 5 min, con ≥ 20 compras de ≥ 8 compradores distintos
      y más compras que ventas (≥ 1,3×), y su precio no viene bajando desde la última mirada.
 4. **Salida rápida**: vende todo a +40 %, a −20 % o a los 20 minutos, lo que llegue primero.
 
