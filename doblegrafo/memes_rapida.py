@@ -11,7 +11,7 @@ Cómo funciona:
    comprados, luego los vigilados más activos). Trae el market cap y lo operado en los últimos 5 min.
 3. **Entrada** (0,5 SOL de una cartera de 10 SOL, una vez por moneda) si la moneda:
    - tiene ≤ 60 min de vida y sigue en la curva;
-   - vale entre 5k y 25k USD de market cap, es decir, temprano en la curva;
+   - vale entre 3k y 25k USD de market cap, es decir, temprano en la curva;
    - movió ≥ 800 USD y ≥ 15 % de su market cap en 5 min, con ≥ 20 compras de ≥ 12 compradores distintos
      y más compras que ventas (≥ 1,3×), y su precio no viene bajando desde la última mirada.
 4. **Salida rápida**: vende todo a +40 %, a −20 % o a los 20 minutos, lo que llegue primero.
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS rapida_estado (k TEXT PRIMARY KEY, v REAL);
 class ReglasRapida:
     capital: float = 10.0
     apuesta: float = 0.5
-    min_mc: float = 5000.0        # USD: entra temprano en la curva (2026-12-09, Juan: rango 5k–25k)
+    min_mc: float = 3000.0        # USD: entra temprano en la curva (2026-12-09, Juan: rango 3k–25k)
     max_mc: float = 25000.0
     max_edad_min: float = 60
     min_v5: float = 800.0         # USD operados en 5 min
