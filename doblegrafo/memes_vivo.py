@@ -162,6 +162,7 @@ class Bot:
                 self.evento("ERROR", f"real.json inválido, sigo en papel: {e}")
         self.modo = "real" if self.real else "papel"
         self.radar = None  # memes_radar.Radar, si corre (sombras, pump.fun, wallets)
+        self.relampago = None  # memes_relampago.Relampago: cartera en papel en tiempo real
 
     # ---- estado
     def get(self, k, d=None):
@@ -458,7 +459,8 @@ class Bot:
                 "estrategia": {"entrada": "momentum (≥15 % en 6 h con volumen ≥2×)", "tp": self.cfg.tp,
                                "sl": self.cfg.sl, "horas": self.cfg.horas, "frac": self.cfg.frac,
                                "max_pos": self.cfg.max_pos, "max_top10": self.cfg.max_top10},
-                "radar": self.radar.estado_json() if self.radar else None}
+                "radar": self.radar.estado_json() if self.radar else None,
+                "relampago": self.relampago.estado_json() if self.relampago else None}
 
 
 # ================================================================ visor web local
@@ -528,6 +530,7 @@ def main(argv=None) -> int:
     c.add_argument("--capital-sol", type=float, default=1.0)
     c.add_argument("--sin-recolector", action="store_true")
     c.add_argument("--sin-radar", action="store_true", help="sin radar de pump.fun ni sombras")
+    c.add_argument("--sin-relampago", action="store_true", help="sin la cartera en tiempo real (PumpPortal)")
     sub.add_parser("instalar-inicio")
     sub.add_parser("quitar-inicio")
     sub.add_parser("plantilla-real")
@@ -569,6 +572,10 @@ def main(argv=None) -> int:
         from .memes_radar import Radar
         bot.radar = Radar(carpeta, Http(pause=1.5), bot, gt=bot.http)  # pump.fun es otro servidor: su propio ritmo
         threading.Thread(target=bot.radar.correr, daemon=True).start()
+    if not a.sin_relampago:
+        from .memes_relampago import iniciar
+        from .pump_curva import Curvas
+        bot.relampago = iniciar(carpeta, lambda: bot.get("sol_usd", 0.0) or 0.0, curvas=Curvas(carpeta))
     print(f"Bot de memecoins ({bot.modo}) — visor en http://127.0.0.1:{cfg.puerto}", flush=True)
     try:
         bot.correr()

@@ -58,6 +58,16 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-
   </div>
   <div class="two"><table id="rnab"></table><table id="rnult"></table></div>
 </div>
+<div class="card"><h2>Cartera relámpago · pump.fun en tiempo real (papel, 10 SOL)</h2>
+  <div class="small mut" id="rlreg" style="margin-bottom:8px"></div>
+  <div class="grid" style="margin-bottom:8px">
+    <div class="kpi"><div class="l">Total (SOL)</div><div class="v" id="rltot">–</div><div class="l" id="rlx"></div></div>
+    <div class="kpi"><div class="l">Caja</div><div class="v" id="rlcaja">–</div><div class="l" id="rlcon"></div></div>
+    <div class="kpi"><div class="l">Cerradas</div><div class="v" id="rlcer">–</div><div class="l" id="rlgan"></div></div>
+    <div class="kpi"><div class="l">Abiertas</div><div class="v" id="rlab">–</div><div class="l" id="rlrech"></div></div>
+  </div>
+  <div class="two"><table id="rlabt"></table><table id="rlult"></table></div>
+</div>
 <div class="card"><h2>Cartera rápida · pump.fun recién lanzadas (papel, 10 SOL)</h2>
   <div class="small mut" id="rpreg" style="margin-bottom:8px"></div>
   <div class="grid" style="margin-bottom:8px">
@@ -119,6 +129,14 @@ function radar(r){if(!r){$('radar').hidden=true;return}$('radar').hidden=false;
   $('rncaja').textContent=f(rn.caja,3);$('rncer').textContent=rn.cerradas;$('rngan').textContent=rn.cerradas?`${rn.ganadoras} con ganancia`:'';$('rnmej').textContent='x'+f(rn.mejor_mult,1);
   tabla($('rnab'),['Abierta','Desde','Etapa','Valor','Cobrado','Máx.'],rn.abiertas.slice(0,20).map(p=>[esc(p.symbol),hora(p.ts),esc(p.etapa),f(p.valor,3),f(p.cobrado,3),'x'+f(p.max_mult,1)]));
   tabla($('rnult'),['Cerrada','Salida','Cobró','Máx.','Motivo'],rn.ultimas.map(p=>[esc(p.symbol),hora(p.ts_salida),`<span class="${p.cobrado>=p.sol?'pos':'neg'}">${f(p.cobrado,3)}</span>`,'x'+f(p.max_mult,1),esc(p.motivo)]));}
+ const rl=window._rl;if(rl){$('rltot').textContent=f(rl.total,3);const lx=rl.total/rl.capital_ini;$('rlx').innerHTML=`<span class="${lx>=1?'pos':'neg'}">x${f(lx,2)}</span> desde ${f(rl.capital_ini,0)} SOL`;
+  $('rlcaja').textContent=f(rl.caja,3);$('rlcon').textContent=`${rl.conectado?'en vivo':'desconectada'} · ${rl.vigiladas} monedas, ${rl.trades_vistos} operaciones vistas`;
+  $('rlcer').textContent=rl.cerradas;$('rlgan').textContent=rl.cerradas?`${rl.ganadoras} con ganancia`:'';$('rlab').textContent=rl.abiertas.length;
+  $('rlrech').textContent=Object.entries(rl.rechazos).map(([k,v])=>`${k}: ${v}`).join(' · ');
+  $('rlreg').textContent=`Entrada: ${rl.reglas.entrada}. Salida: ${rl.reglas.salida}. Simulación: ${rl.reglas.simulacion}.`;
+  const hs=t=>hora(Math.round(t));
+  tabla($('rlabt'),['Abierta','Desde','Valor','Mult.'],rl.abiertas.map(p=>[esc(p.symbol),hs(p.ts),f(p.valor,3),'x'+f(p.mult,2)]));
+  tabla($('rlult'),['Cerrada','Entró','Salió','Cobró','Mult.','Motivo'],rl.ultimas.map(p=>[esc(p.symbol),hs(p.ts),hs(p.ts_salida),`<span class="${p.cobrado>=p.sol?'pos':'neg'}">${f(p.cobrado,3)}</span>`,'x'+f(p.mult,2),esc(p.motivo)]));}
  const rp=r.rapida;if(rp){$('rptot').textContent=f(rp.total,3);const px=rp.total/rp.capital_ini;$('rpx').innerHTML=`<span class="${px>=1?'pos':'neg'}">x${f(px,2)}</span> desde ${f(rp.capital_ini,0)} SOL`;
   $('rpcaja').textContent=f(rp.caja,3);$('rpvig').textContent=`${rp.vigilados} monedas vigiladas`;$('rpcer').textContent=rp.cerradas;$('rpgan').textContent=rp.cerradas?`${rp.ganadoras} con ganancia`:'';$('rpab').textContent=rp.abiertas.length;
   $('rpreg').textContent=`Entrada: ${rp.reglas.entrada}. Salida: ${rp.reglas.salida}. Revisa cada ~90 s: llega tarde frente a los bots de pump.fun.`;
@@ -142,7 +160,7 @@ async function cargar(){try{const r=await fetch('/api/estado',{cache:'no-store'}
  tabla($('tcer'),['Token','Entrada','Salida','USD','Resultado','Motivo'],c.map(t=>{const r=t.usd?t.usd_salida/t.usd-1:0;return[esc(t.symbol),hora(t.abierta_ts),hora(t.cerrada_ts),f(t.usd),`<span class="${r>=0?'pos':'neg'}">${f(100*r,1)} %</span>`,esc(t.motivo)]}));
  tabla($('tev'),['Hora','Tipo','Mensaje'],e.eventos.map(v=>[hora(v.ts),esc(v.nivel),esc(v.msg)]));
  const st=e.estrategia;$('estr').textContent=`Estrategia: ${st.entrada}; toma de ganancia +${st.tp*100} %, stop −${st.sl*100} %, máximo ${st.horas} h; ${st.frac*100} % del capital por operación, hasta ${st.max_pos} posiciones; anti-rug: mint/freeze revocadas, top 10 ≤ ${st.max_top10} %, creador ≤ 10 %.`;
- radar(e.radar);
+ window._rl=e.relampago;radar(e.radar);
  $('act').textContent='actualizado '+new Date().toLocaleTimeString('es');}catch(err){$('act').textContent='sin conexión con el bot'}}
 $('pausa').onclick=async()=>{await fetch(pausado?'/api/reanudar':'/api/pausar',{method:'POST'});cargar()};
 cargar();setInterval(cargar,30000);
