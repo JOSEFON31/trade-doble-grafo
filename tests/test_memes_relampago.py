@@ -121,3 +121,23 @@ def test_reinicio_retoma_abiertas():
     r.trade(c.op("Y", 0.1), t + 3)
     r2 = Relampago(db, ReglasRelampago())
     assert "Mpump" in r2.monedas and r2.monedas["Mpump"].vs
+
+
+def test_descarta_mayhem_y_lee_trade_event():
+    import base64
+    import struct
+
+    from doblegrafo.memes_relampago import TRADE_EVENT, leer_trades
+    from doblegrafo.pump_curva import b58decode, b58encode
+    db = sqlite3.connect(":memory:")
+    r = Relampago(db, ReglasRelampago())
+    assert r.token_nuevo({**nuevo("Xpump"), "is_mayhem_mode": True}, 0) is None and r.rechazos == {"mayhem": 1}
+    mint = bytes(range(32))
+    user = bytes(range(32, 64))
+    ev = (TRADE_EVENT + mint + struct.pack("<QQ", 1_500_000_000, 42_000_000_000) + b"\x01" + user
+          + struct.pack("<qQQ", 1_800_000_000, 31_500_000_000, 1_022_000_000_000_000) + b"\0" * 40)
+    trs = leer_trades(["Program log: Instruction: Buy", "Program data: " + base64.b64encode(ev).decode()])
+    assert trs == [{"txType": "buy", "mint": b58encode(mint), "traderPublicKey": b58encode(user), "solAmount": 1.5,
+                    "tokenAmount": 42_000.0, "ts": 1_800_000_000, "vSolInBondingCurve": 31.5,
+                    "vTokensInBondingCurve": 1_022_000_000.0}]
+    assert b58decode(trs[0]["mint"]) == mint

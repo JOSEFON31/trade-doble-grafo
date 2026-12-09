@@ -1,8 +1,9 @@
 """Cartera simulada "relámpago" (solo papel), pedida por Juan el 2026-12-09: operar como los bots que entran y
 salen rápido, pero desde su PC y sin trucos (sin bundles ni manipulación: solo comprar y vender).
 
-Escucha en vivo las operaciones de pump.fun (PumpPortal, websocket gratis) en vez de mirar cada 90 s:
-  - se suscribe a cada moneda nueva durante sus primeros 10 min;
+Escucha en vivo en vez de mirar cada 90 s: PumpPortal (gratis) avisa de cada moneda nueva y Helius
+(logsSubscribe, una suscripción por curva) trae cada compra y venta de esa moneda (TradeEvent de pump.fun):
+  - se suscribe a cada moneda nueva (no "mayhem") durante sus primeros 10 min, hasta 150 a la vez;
   - entra con 0,5 SOL cuando en los últimos 30 s hubo ≥ 8 compras de ≥ 6 wallets distintas (sin contar al creador),
     ≥ 2 SOL netos entrando y compras/ventas ≥ 1,5, y la curva tiene ≥ 3 SOL reales (leído del contrato);
   - sale a +30 %, −15 %, si cae 10 % desde el pico después de +15 %, si pasan 20 s sin operaciones o a los 3 min.
@@ -14,7 +15,9 @@ en cada lado. Los bots profesionales llegan antes que nosotros: si así no gana,
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import queue
 import logging
 import os
 import socket
@@ -25,6 +28,8 @@ import time
 from collections import deque
 from dataclasses import dataclass, asdict
 from pathlib import Path
+
+from .pump_curva import b58encode, curva_de, rpc_url
 
 log = logging.getLogger("memes_relampago")
 WS_URL = "wss://pumpportal.fun/api/data"
@@ -57,6 +62,7 @@ class ReglasRelampago:
     trail: float = 0.10
     max_s: float = 180
     quieto_s: float = 20
+    max_vigiladas: int = 150      # suscripciones de Helius a la vez (cuida los créditos)
     retraso_s: float = 1.5        # lo que tardaría nuestra orden en entrar al bloque
     comision: float = 0.01        # pump.fun cobra 1 % por lado
     red_sol: float = 0.0005       # comisión de red + prioridad por transacción
@@ -73,10 +79,11 @@ def vender(vs: float, vt: float, tokens: float, comision: float) -> float:
 
 
 class Moneda:
-    __slots__ = ("mint", "symbol", "creador", "visto", "trades", "vs", "vt", "ult_trade", "entro")
+    __slots__ = ("mint", "symbol", "creador", "visto", "trades", "vs", "vt", "ult_trade", "entro", "curva")
 
-    def __init__(self, mint, symbol, creador, visto, vs=None, vt=None):
+    def __init__(self, mint, symbol, creador, visto, vs=None, vt=None, curva=None):
         self.mint, self.symbol, self.creador, self.visto = mint, symbol, creador, visto
+        self.curva = curva or curva_de(mint)
         self.trades: deque = deque()  # (t, es_compra, sol, wallet)
         self.vs, self.vt = vs, vt
         self.ult_trade = visto
@@ -95,6 +102,9 @@ class Relampago:
         self.vistas = 0
         self.trades_n = 0
         self.rechazos: dict[str, int] = {}
+        self.mensajes = 0
+        self.suscritas = 0
+        self.conectado = False
         db.executescript(SCHEMA)
         self.caja()
         # tras un reinicio: seguir las posiciones abiertas desde las últimas reservas conocidas
@@ -120,12 +130,18 @@ class Relampago:
     def token_nuevo(self, m: dict, t: float) -> str | None:
         """Devuelve el mint al que hay que suscribirse, o None."""
         mint = m.get("mint")
-        if not mint or not mint.endswith("pump") or mint in self.monedas:
+        if not mint or m.get("pool", "pump") != "pump" or mint in self.monedas:
             return None
         with self.lock:
             self.vistas += 1
+            if m.get("is_mayhem_mode"):  # variante de 2.000 millones: la curva no guarda SOL real (como Lone)
+                self._rechazo("mayhem")
+                return None
+            if len(self.monedas) >= self.r.max_vigiladas:
+                self._rechazo("límite de vigiladas")
+                return None
             mo = Moneda(mint, (m.get("symbol") or "?")[:20], m.get("traderPublicKey") or "", t,
-                        _f(m.get("vSolInBondingCurve")), _f(m.get("vTokensInBondingCurve")))
+                        _f(m.get("vSolInBondingCurve")), _f(m.get("vTokensInBondingCurve")), m.get("bondingCurveKey"))
             self.monedas[mint] = mo
         return mint
 
@@ -282,7 +298,7 @@ class Relampago:
                     "abiertas": abiertas, "cerradas": n or 0, "ganadoras": gan or 0, "cobrado": cob or 0.0,
                     "invertido_cerradas": inv or 0.0, "ultimas": ult, "vigiladas": len(self.monedas),
                     "monedas_vistas": self.vistas, "trades_vistos": self.trades_n, "rechazos": dict(self.rechazos),
-                    "conectado": getattr(self, "conectado", False),
+                    "conectado": self.conectado, "suscritas": self.suscritas, "mensajes_helius": self.mensajes,
                     "reglas": {"entrada": f"pump.fun ≤{r.max_edad_s / 60:.0f} min; en {r.ventana_s:.0f} s: "
                                           f"≥{r.min_compras} compras de ≥{r.min_wallets} wallets, "
                                           f"≥{r.min_neto_sol:g} SOL netos, compras/ventas ≥{r.min_ratio}; "
@@ -328,9 +344,14 @@ class WS:
             raise ConnectionError(cab.split(b"\r\n")[0].decode(errors="replace"))
         self.buf = b""
 
-    def _leer(self, n):
+    def _leer(self, n, inicio=False):
         while len(self.buf) < n:
-            x = self.s.recv(65536)
+            try:
+                x = self.s.recv(65536)
+            except (socket.timeout, TimeoutError):
+                if inicio and not self.buf:
+                    raise  # nada llegó: el llamador sigue con lo suyo
+                continue  # a mitad de un mensaje: esperar el resto
             if not x:
                 raise ConnectionError("cerrado")
             self.buf += x
@@ -351,7 +372,7 @@ class WS:
         partes = b""
         while True:
             try:
-                b1, b2 = self._leer(2)
+                b1, b2 = self._leer(2, inicio=not partes)
             except (socket.timeout, TimeoutError):
                 return None
             op, n = b1 & 0x0F, b2 & 0x7F
@@ -380,43 +401,121 @@ class WS:
             pass
 
 
-def correr(rel: Relampago, sol_usd=lambda: 0.0, parar: threading.Event | None = None, url: str = WS_URL):
-    """Hilo del bot: escucha PumpPortal, reconecta si se cae."""
-    parar = parar or threading.Event()
+TRADE_EVENT = hashlib.sha256(b"event:TradeEvent").digest()[:8]
+
+
+def leer_trades(logs: list[str]) -> list[dict]:
+    """TradeEvent de pump.fun (Anchor) en las líneas "Program data:" → mensajes como los de trade()."""
+    out = []
+    for ln in logs or []:
+        if not ln.startswith("Program data: "):
+            continue
+        try:
+            b = base64.b64decode(ln[14:])
+        except ValueError:
+            continue
+        if len(b) < 113 or b[:8] != TRADE_EVENT:
+            continue
+        sol, tok = struct.unpack_from("<QQ", b, 40)
+        compra = bool(b[56])
+        vs, vt = struct.unpack_from("<QQ", b, 97)
+        out.append({"txType": "buy" if compra else "sell", "mint": b58encode(b[8:40]),
+                    "traderPublicKey": b58encode(b[57:89]), "solAmount": sol / 1e9, "tokenAmount": tok / 1e6,
+                    "ts": struct.unpack_from("<q", b, 89)[0], "vSolInBondingCurve": vs / 1e9,
+                    "vTokensInBondingCurve": vt / 1e6})
+    return out
+
+
+def _nuevos(rel: Relampago, cola: "queue.Queue", parar: threading.Event, url: str = WS_URL):
+    """PumpPortal (gratis): solo avisa de monedas nuevas. Sus trades piden una wallet con SOL: no se usan."""
     espera = 5
     while not parar.is_set():
         ws = None
         try:
-            ws = WS(url, timeout=1.0)
-            rel.conectado = True
+            ws = WS(url, timeout=5.0)
             ws.enviar(json.dumps({"method": "subscribeNewToken"}))
-            abiertas = [r[0] for r in rel.db.execute("SELECT mint FROM rel_pos WHERE estado='abierta'")]
-            if abiertas:
-                ws.enviar(json.dumps({"method": "subscribeTokenTrade", "keys": abiertas}))
-            espera, ult_tick = 5, 0.0
+            espera = 5
             while not parar.is_set():
+                txt = ws.recibir()
+                if not txt:
+                    continue
+                try:
+                    m = json.loads(txt)
+                except ValueError:
+                    continue
+                if isinstance(m, dict) and m.get("txType") == "create":
+                    mint = rel.token_nuevo(m, time.time())
+                    if mint:
+                        cola.put(("sub", mint))
+        except Exception as e:  # noqa: BLE001
+            log.warning("relámpago/pumpportal: %s: %s", type(e).__name__, e)
+        finally:
+            if ws:
+                ws.cerrar()
+        parar.wait(espera)
+        espera = min(espera * 2, 120)
+
+
+def _trades(rel: Relampago, cola: "queue.Queue", url: str, sol_usd, parar: threading.Event):
+    """Helius: una suscripción logsSubscribe por curva vigilada (solo esa moneda, pocos mensajes)."""
+    espera = 5
+    while not parar.is_set():
+        ws = None
+        sub_de: dict[int, str] = {}   # id de suscripción → mint
+        de_mint: dict[str, int] = {}
+        pedidos: dict[int, str] = {}  # id de la petición → mint
+        n = 0
+        try:
+            ws = WS(url, timeout=0.5)
+            rel.conectado = True
+            espera, ult_tick = 5, 0.0
+            with rel.lock:
+                for mint in list(rel.monedas):
+                    cola.put(("sub", mint))
+            while not parar.is_set():
+                while True:
+                    try:
+                        acc, mint = cola.get_nowait()
+                    except queue.Empty:
+                        break
+                    if acc == "sub" and mint not in de_mint and mint not in pedidos.values():
+                        mo = rel.monedas.get(mint)
+                        if mo:
+                            n += 1
+                            pedidos[n] = mint
+                            ws.enviar(json.dumps({"jsonrpc": "2.0", "id": n, "method": "logsSubscribe",
+                                                  "params": [{"mentions": [mo.curva]}, {"commitment": "processed"}]}))
+                    elif acc == "unsub" and mint in de_mint:
+                        sid = de_mint.pop(mint)
+                        sub_de.pop(sid, None)
+                        n += 1
+                        ws.enviar(json.dumps({"jsonrpc": "2.0", "id": n, "method": "logsUnsubscribe", "params": [sid]}))
                 txt = ws.recibir()
                 t = time.time()
                 if txt:
+                    rel.mensajes += 1
                     try:
                         m = json.loads(txt)
                     except ValueError:
                         m = None
                     if isinstance(m, dict):
-                        if m.get("txType") == "create":
-                            mint = rel.token_nuevo(m, t)
-                            if mint:
-                                ws.enviar(json.dumps({"method": "subscribeTokenTrade", "keys": [mint]}))
-                        elif m.get("txType") in ("buy", "sell"):
-                            rel.trade(m, t)
+                        if m.get("id") in pedidos and isinstance(m.get("result"), int):
+                            mint = pedidos.pop(m["id"])
+                            sub_de[m["result"]] = mint
+                            de_mint[mint] = m["result"]
+                        elif m.get("method") == "logsNotification":
+                            v = ((m.get("params") or {}).get("result") or {}).get("value") or {}
+                            if v.get("err") is None:
+                                for tr in leer_trades(v.get("logs")):
+                                    rel.trade(tr, t)
+                rel.suscritas = len(de_mint)
                 if t - ult_tick >= 1:
                     ult_tick = t
                     rel.sol_usd = sol_usd() or rel.sol_usd
-                    fuera = rel.tick(t)
-                    if fuera:
-                        ws.enviar(json.dumps({"method": "unsubscribeTokenTrade", "keys": fuera}))
-        except Exception as e:  # noqa: BLE001 — se cayó la conexión: reintenta
-            log.warning("relámpago: %s: %s", type(e).__name__, e)
+                    for mint in rel.tick(t):
+                        cola.put(("unsub", mint))
+        except Exception as e:  # noqa: BLE001 — se cayó: reconecta y vuelve a suscribir
+            log.warning("relámpago/helius: %s: %s", type(e).__name__, e)
         finally:
             rel.conectado = False
             if ws:
@@ -429,7 +528,14 @@ def iniciar(carpeta: Path, sol_usd, curvas=None) -> Relampago:
     import sqlite3
     db = sqlite3.connect(Path(carpeta) / "relampago.db", check_same_thread=False, timeout=30)
     rel = Relampago(db, curvas=curvas)
-    threading.Thread(target=correr, args=(rel, sol_usd), daemon=True).start()
+    url = rpc_url(carpeta)
+    if "helius" not in url:
+        log.warning("relámpago: sin clave de Helius (vivo/helius.json): no arranca")
+        return rel
+    parar, cola = threading.Event(), queue.Queue()
+    threading.Thread(target=_nuevos, args=(rel, cola, parar), daemon=True).start()
+    threading.Thread(target=_trades, args=(rel, cola, url.replace("https://", "wss://"), sol_usd, parar),
+                     daemon=True).start()
     return rel
 
 
