@@ -57,6 +57,9 @@ class ReglasRapida:
     tp: float = 0.40
     sl: float = 0.20
     max_min: float = 20
+    quieta_min: float = 5         # 2026-12-09, Juan: tras 5 min dentro, si se apaga la actividad vende todo
+    quieta_tx: int = 5            # ... menos de 5 compras+ventas
+    quieta_usd: float = 150.0     # ... o menos de 150 USD en los últimos 5 min
     lote: int = 30                # pools por llamada a pools/multi
 
 
@@ -201,8 +204,10 @@ class Rapida:
             mc = p["mc"]
         m = mc / entrada
         pico = max(pico, mc)
+        quieta = p is not None and (p["b5"] + p["s5"] < self.r.quieta_tx or p["v5"] < self.r.quieta_usd)
         motivo = (f"ganancia +{self.r.tp:.0%}" if m >= 1 + self.r.tp else "stop" if m <= 1 - self.r.sl else
-                  "tiempo" if ahora - ts >= self.r.max_min * 60 else None)
+                  "tiempo" if ahora - ts >= self.r.max_min * 60 else
+                  "sin actividad" if quieta and ahora - ts >= self.r.quieta_min * 60 else None)
         if not motivo:
             self.db.execute("UPDATE rapida_pos SET pico=? WHERE id=?", (pico, pid))
             return
@@ -236,4 +241,6 @@ class Rapida:
                                       f"≥{self.r.min_v5:.0f} USD y ≥{self.r.min_giro:.0%} del mc en 5 min, "
                                       f"≥{self.r.min_compras} compras de ≥{self.r.min_compradores} wallets, "
                                       f"compras/ventas ≥{self.r.min_ratio}",
-                           "salida": f"+{self.r.tp:.0%} / −{self.r.sl:.0%} / {self.r.max_min:.0f} min"}}
+                           "salida": f"+{self.r.tp:.0%} / −{self.r.sl:.0%} / {self.r.max_min:.0f} min / "
+                                     f"sin actividad (<{self.r.quieta_tx} operaciones o <{self.r.quieta_usd:.0f} USD "
+                                     f"en 5 min, tras {self.r.quieta_min:.0f} min dentro)"}}

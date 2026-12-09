@@ -85,3 +85,18 @@ def test_stop_y_tiempo():
     motivos = dict(db.execute("SELECT symbol || mint, motivo FROM rapida_pos").fetchall())
     assert motivos["TSTDpump"] == "stop" and motivos["TSTEpump"] == "tiempo"
     assert r.caja() < 10.0
+
+
+def test_sale_si_se_apaga_la_actividad():
+    db = sqlite3.connect(":memory:")
+    gt = FakeGT()
+    r = Rapida(db, gt, costo=costo_ida_vuelta)
+    ahora = int(time.time())
+    gt.pools["F"] = pool_gt("F", "Fpump", 9000, 2000, 30, 10, 20, ahora - 300)
+    r.ver_nuevos(list(gt.pools.values()), ahora)
+    r.ciclo(ahora, SOL)
+    gt.pools["F"] = pool_gt("F", "Fpump", 9600, 90, 2, 1, 2, ahora - 300)  # casi nadie opera
+    r.ciclo(ahora + 120, SOL)  # aún no pasan 5 min
+    assert db.execute("SELECT estado FROM rapida_pos").fetchone()[0] == "abierta"
+    r.ciclo(ahora + 6 * 60, SOL)
+    assert db.execute("SELECT estado, motivo FROM rapida_pos").fetchone() == ("cerrada", "sin actividad")

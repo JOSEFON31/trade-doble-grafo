@@ -253,3 +253,44 @@ def test_recien_nacida_exige_liquidez(tmp_path):
     # Metrav/SONWIZ: pool de PumpSwap casi vacío; graduada sin dato; curva sin dato y curva con liquidez sí entran
     r.ciclo([c("Mpump", 2_500), c("Gpump", None, complete=True), c("Cpump", None), c("Lpump", 9_000)], ahora=t)
     assert sorted(a["symbol"] for a in r.rn_estado_json()["abiertas"]) == ["Cpum", "Lpum"]
+
+
+def test_recien_nacida_vende_todo_sin_actividad(tmp_path):
+    r = Radar(tmp_path, FakePF(), FakeBot())
+    t = 1_800_000_000
+
+    def c(mint, mc):
+        return {"mint": mint, "symbol": mint[:4], "name": mint, "creator": "C", "usd_market_cap": mc,
+                "created_timestamp": int((t - 600) * 1000), "complete": False}
+    r.ciclo([c("Apump", 31_000), c("Bpump", 31_000)], ahora=t)
+    quieta = {"complete": False, "mc": 33_000, "tx30": 3, "v30": 40.0}
+    r.rn_actualizar({**quieta, "mint": "Apump"}, t + 10 * 60, 60.0)  # muy pronto: aún no
+    assert len(r.rn_estado_json()["abiertas"]) == 2
+    r.rn_actualizar({**quieta, "mint": "Apump"}, t + 31 * 60, 60.0)
+    r.rn_actualizar({"mint": "Bpump", "complete": False, "mc": 33_000, "tx30": 80, "v30": 4000.0}, t + 31 * 60, 60.0)
+    est = r.rn_estado_json()
+    assert [a["symbol"] for a in est["abiertas"]] == ["Bpum"]
+    assert est["ultimas"][0]["motivo"].startswith("sin actividad")
+    # la lotería también se vende si la moneda se apaga
+    r.rn_actualizar({"mint": "Bpump", "complete": False, "mc": 80_000, "tx30": 80, "v30": 9000.0}, t + 40 * 60, 60.0)
+    assert r.rn_estado_json()["abiertas"][0]["etapa"] == "loteria"
+    r.rn_actualizar({"mint": "Bpump", "complete": False, "mc": 80_000, "tx30": 2, "v30": 30.0}, t + 50 * 60, 60.0)
+    assert r.rn_estado_json()["abiertas"] == []
+
+
+def test_refresco_gt_lee_actividad_30_min(tmp_path):
+    r = Radar(tmp_path, FakePF(), FakeBot())
+    r.db.execute("INSERT INTO pf_coins (mint, symbol, mc, complete) VALUES ('Mpump', 'M', 30000, 0)")
+    vistos = []
+    r.rn_actualizar = lambda c, ahora, sol: vistos.append(c)
+
+    class GT:
+        def get_json(self, url, params=None):
+            return {"data": [{"attributes": {"address": "Mpump", "fdv_usd": "35000"},
+                              "relationships": {"top_pools": {"data": [{"id": "solana_P"}]}}}],
+                    "included": [{"id": "solana_P", "relationships": {"dex": {"data": {"id": "pump-fun"}}},
+                                  "attributes": {"reserve_in_usd": "9000", "volume_usd": {"m30": "420.5"},
+                                                 "transactions": {"m30": {"buys": 7, "sells": 4}}}}]}
+    r.gt = GT()
+    r._refrescar_gt(["Mpump"], 1_800_000_000, 60.0)
+    assert vistos and vistos[0]["tx30"] == 11 and vistos[0]["v30"] == 420.5

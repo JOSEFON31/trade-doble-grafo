@@ -128,6 +128,9 @@ class RecienNacida:
     loteria_trail_desde: float = 20.0  # la lotería solo se protege si ya hizo ≥20x: vende si cae 50 % del pico
     loteria_dias: float = 30
     muerta: float = 0.02       # mc < 2 % de la entrada: se da por perdida
+    quieta_min: float = 30     # 2026-12-09, Juan: si deja de haber compras y ventas, vende todo (lotería incluida)
+    quieta_tx: int = 10        # ... menos de 10 operaciones
+    quieta_usd: float = 300.0  # ... o menos de 300 USD operados en los últimos 30 min
     min_liq: float = 3000.0    # USD de liquidez real para entrar (2026-12-09: Metrav y SONWIZ eran pools vacíos)
 
 
@@ -517,10 +520,18 @@ class Radar:
                 j = self.gt.get_json(f"{GT}/networks/solana/tokens/multi/{','.join(lote)}", {"include": "top_pools"})
             except Exception:  # noqa: BLE001
                 j = None
-            dex_de, liq_de = {}, {}
+            dex_de, liq_de, act_de = {}, {}, {}
             for inc in (j or {}).get("included") or []:
                 d = (((inc.get("relationships") or {}).get("dex") or {}).get("data") or {}).get("id")
                 dex_de[inc.get("id")] = d
+                ia = inc.get("attributes") or {}
+                tx30 = (ia.get("transactions") or {}).get("m30")
+                v30 = (ia.get("volume_usd") or {}).get("m30")
+                if tx30 is not None and v30 is not None:
+                    try:
+                        act_de[inc.get("id")] = (int(tx30.get("buys") or 0) + int(tx30.get("sells") or 0), float(v30))
+                    except (TypeError, ValueError, AttributeError):
+                        pass
                 try:
                     liq_de[inc.get("id")] = float((inc.get("attributes") or {}).get("reserve_in_usd"))
                 except (TypeError, ValueError):
@@ -548,6 +559,9 @@ class Radar:
                     if completa and liqs and max(liqs) < MIN_LIQ_VIVA:
                         mc = min(mc, max(liqs))  # le vaciaron el pool: cuenta como muerta
                     c = {"mint": m, "symbol": fila[0], "mc": mc, "complete": completa, "pool": fila[2]}
+                    acts = [act_de[p] for p in pools if p in act_de]
+                    if acts:  # actividad de los últimos 30 min sumando sus pools
+                        c["tx30"], c["v30"] = sum(a[0] for a in acts), sum(a[1] for a in acts)
                     self.db.execute("UPDATE pf_coins SET mc=?, mc_ts=?, complete=?, max_mc=MAX(max_mc, ?) WHERE mint=?",
                                     (mc, ahora, int(completa), mc, m))
                     self.db.execute("INSERT OR IGNORE INTO pf_fotos VALUES (?,?,?,?)", (m, ahora, mc, int(completa)))
@@ -623,7 +637,7 @@ class Radar:
             pico, mx = max(pico, c["mc"]), max(mx, m)
             fase = "curva" if not c["complete"] else "graduada"
             neto = 1 - costo_ida_vuelta(fase, sol * resto * m * sol_usd, c["mc"], sol_usd) / 2
-            vende, motivo = 0.0, None
+            vende, motivo, etapa_previa = 0.0, None, etapa
             if etapa == "inicial":
                 if m >= 2:
                     vende, etapa = e.venta_2x, "loteria"
@@ -638,6 +652,9 @@ class Radar:
                     vende, motivo = resto, f"lotería cobrada (pico x{mx:.0f})"
                 elif ahora - ts >= e.loteria_dias * DIA:
                     vende, motivo = resto, "lotería vencida (30 días)"
+            quieta = c.get("tx30") is not None and (c["tx30"] < e.quieta_tx or c.get("v30", 0) < e.quieta_usd)
+            if quieta and not motivo and etapa_previa == etapa and ahora - ts >= e.quieta_min * 60:
+                vende, motivo = resto, f"sin actividad ({c['tx30']} operaciones en 30 min)"
             if vende:
                 cobro = sol * vende * m * neto
                 cobrado += cobro
