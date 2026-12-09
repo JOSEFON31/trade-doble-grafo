@@ -46,6 +46,7 @@ from pathlib import Path
 from .memes import NARRATIVAS, GENERICA, narrativas_de
 from .memes_datos import STABLE_OR_MAJOR
 from .memes_rapida import Rapida
+from .pump_curva import Curvas
 
 PF = "https://frontend-api-v3.pump.fun"
 GT = "https://api.geckoterminal.com/api/v2"
@@ -131,6 +132,7 @@ class RecienNacida:
     quieta_min: float = 30     # 2026-12-09, Juan: si deja de haber compras y ventas, vende todo (lotería incluida)
     quieta_tx: int = 10        # ... menos de 10 operaciones
     quieta_usd: float = 300.0  # ... o menos de 300 USD operados en los últimos 30 min
+    min_sol_real: float = 3.0  # en la curva de pump.fun, leído del contrato (2026-12-09; Lone tenía 0)
     min_liq: float = 3000.0    # USD de liquidez real para entrar (2026-12-09: Metrav y SONWIZ eran pools vacíos)
 
 
@@ -293,7 +295,8 @@ class Patron:
 
 # ================================================================ radar
 class Radar:
-    def __init__(self, carpeta: Path, http, bot=None, pausa_s: int = 90, esc: Escalera | None = None, gt=None):
+    def __init__(self, carpeta: Path, http, bot=None, pausa_s: int = 90, esc: Escalera | None = None, gt=None,
+                 curvas=None):
         self.dir = carpeta
         self.http = http
         self.gt = gt  # Http de GeckoTerminal (el del bot: comparten el límite de ritmo)
@@ -305,7 +308,8 @@ class Radar:
         self.pausa_s = pausa_s
         self.esc = esc or Escalera()
         self.db = conectar(carpeta / "radar.db")
-        self.rapida = Rapida(self.db, gt, costo=costo_ida_vuelta)  # cartera rápida (papel), ver memes_rapida
+        self.curvas = curvas if curvas is not None else (Curvas(carpeta) if gt else None)
+        self.rapida = Rapida(self.db, gt, costo=costo_ida_vuelta, curvas=self.curvas)  # cartera rápida (papel), ver memes_rapida
         self.lock = threading.RLock()
         self.patron = Patron()
         self._ultima_foto: dict[str, int] = {}
@@ -619,6 +623,10 @@ class Radar:
         liq = c.get("liq")
         if (liq is not None and liq < self.rn.min_liq) or (liq is None and c.get("complete")):
             return  # precio sin dinero detrás: no se puede vender a ese precio
+        if self.curvas and not c.get("complete"):
+            d = self.curvas.leer([c["mint"]], sol_usd).get(c["mint"])
+            if not d or (not d["completa"] and d["sol_real"] < self.rn.min_sol_real):
+                return
         caja = self.rn_caja()
         if caja < self.rn.apuesta or self.db.execute("SELECT 1 FROM rn_pos WHERE mint=?", (c["mint"],)).fetchone():
             return

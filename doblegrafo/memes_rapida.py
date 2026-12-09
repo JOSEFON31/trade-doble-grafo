@@ -60,6 +60,7 @@ class ReglasRapida:
     quieta_min: float = 5         # 2026-12-09, Juan: tras 5 min dentro, si se apaga la actividad vende todo
     quieta_tx: int = 5            # ... menos de 5 compras+ventas
     quieta_usd: float = 150.0     # ... o menos de 150 USD en los últimos 5 min
+    min_sol_real: float = 3.0     # SOL de verdad dentro de la curva (2026-12-09)
     lote: int = 30                # pools por llamada a pools/multi
 
 
@@ -92,9 +93,10 @@ def leer_pool(it: dict) -> dict | None:
 
 
 class Rapida:
-    def __init__(self, db, gt=None, reglas: ReglasRapida | None = None, costo=None):
+    def __init__(self, db, gt=None, reglas: ReglasRapida | None = None, costo=None, curvas=None):
         self.db = db
         self.gt = gt
+        self.curvas = curvas  # pump_curva.Curvas: precio y SOL real leídos del contrato de pump.fun
         self.r = reglas or ReglasRapida()
         self.costo = costo  # costo_ida_vuelta(fase, usd, mc, sol_usd) del radar
         db.executescript(SCHEMA)
@@ -144,6 +146,13 @@ class Rapida:
             p = leer_pool(it)
             if p:
                 vistos[p["pool"]] = p
+        if self.curvas and vistos:  # 2026-12-09: el precio sale del contrato; GeckoTerminal da el volumen
+            cur = self.curvas.leer([p["mint"] for p in vistos.values()], sol_usd)
+            for p in vistos.values():
+                d = cur.get(p["mint"])
+                p["sol_real"] = d["sol_real"] if d else None
+                if d and not d["completa"] and d["mc"] > 0:
+                    p["mc"] = d["mc"]
         for pool in pools:
             p = vistos.get(pool)
             prev = None
@@ -170,6 +179,8 @@ class Rapida:
             return "pocas compras"
         if p["b5"] < r.min_ratio * max(p["s5"], 1):
             return "más ventas"
+        if self.curvas and (p.get("sol_real") is None or p["sol_real"] < r.min_sol_real):
+            return "poco SOL real"  # como Lone: compras de bots sin dinero en la curva
         if mc_prev and p["mc"] < mc_prev:
             return "bajando"
         return None
@@ -240,7 +251,8 @@ class Rapida:
                                       f"{self.r.min_mc / 1000:.0f}k–{self.r.max_mc / 1000:.0f}k USD de market cap, "
                                       f"≥{self.r.min_v5:.0f} USD y ≥{self.r.min_giro:.0%} del mc en 5 min, "
                                       f"≥{self.r.min_compras} compras de ≥{self.r.min_compradores} wallets, "
-                                      f"compras/ventas ≥{self.r.min_ratio}",
+                                      f"compras/ventas ≥{self.r.min_ratio}"
+                                      + (f", ≥{self.r.min_sol_real:.0f} SOL real en la curva" if self.curvas else ""),
                            "salida": f"+{self.r.tp:.0%} / −{self.r.sl:.0%} / {self.r.max_min:.0f} min / "
                                      f"sin actividad (<{self.r.quieta_tx} operaciones o <{self.r.quieta_usd:.0f} USD "
                                      f"en 5 min, tras {self.r.quieta_min:.0f} min dentro)"}}
