@@ -311,6 +311,8 @@ class Radar:
         self.curvas = curvas if curvas is not None else (Curvas(carpeta) if gt else None)
         self.rapida = Rapida(self.db, gt, costo=costo_ida_vuelta, curvas=self.curvas)  # cartera rápida (papel), ver memes_rapida
         self.lock = threading.RLock()
+        self.relampago = None  # canal en vivo (memes_relampago): precio al segundo de las posiciones abiertas
+        self._sol = 0.0
         self.patron = Patron()
         self._ultima_foto: dict[str, int] = {}
         self._ultimo_aprendizaje = 0
@@ -427,6 +429,7 @@ class Radar:
         ahora = ahora or int(time.time())
         crudas = monedas if monedas is not None else self.leer_pumpfun()
         sol = (self.bot.get("sol_usd", 0.0) if self.bot else 0.0) or 150.0
+        self._sol = sol
         nuevas = 0
         self._trades_gt_ciclo = 0
         with self.lock:
@@ -445,6 +448,7 @@ class Radar:
         if self.gt and monedas is None:  # cartera rápida: una llamada a pools/multi por ciclo
             with self.lock:
                 self.rapida.ciclo(ahora, sol)
+        self.pedir_en_vivo()
         if ahora - self._ultimo_aprendizaje >= 3600:
             self.refrescar_olvidadas(ahora, sol)
             self.aprender(ahora)
@@ -609,6 +613,48 @@ class Radar:
         if nivel == NIVELES[0] and es_pumpfun(c["mint"]) and c.get("created_ts") and f["edad_h"] < self.rn.max_edad_h:
             self.rn_abrir(c, fase, ahora, sol)
         return 1
+
+    # ---- precio en vivo (2026-12-09, Juan: "¿por qué no en tiempo real las 3?")
+    def pedir_en_vivo(self) -> None:
+        """Las posiciones abiertas de la rápida y de la recién nacida que siguen en la curva de pump.fun reciben
+        cada operación al instante por el canal de la cartera relámpago; la revisión cada 90 s queda de respaldo."""
+        if not self.relampago:
+            return
+        with self.lock:
+            rp = [r[0] for r in self.db.execute("SELECT mint FROM rapida_pos WHERE estado='abierta'")]
+            rn = [r[0] for r in self.db.execute(
+                "SELECT r.mint FROM rn_pos r LEFT JOIN pf_coins p ON p.mint=r.mint WHERE r.estado='abierta' "
+                "AND COALESCE(p.complete, 0)=0")]
+        self.relampago.observar("rapida", {m: self._vivo_rapida for m in rp})
+        self.relampago.observar("recien_nacida", {m: self._vivo_rn for m in rn})
+
+    @staticmethod
+    def _mc_curva(vs: float, vt: float, sol: float) -> float:
+        return vs / vt * 1e9 * sol  # monedas normales de 1.000 millones (las "mayhem" ya no entran)
+
+    def _vivo_rapida(self, mint, vs, vt, t):
+        sol = self._sol or 150.0
+        with self.lock:
+            fila = self.db.execute("SELECT p.pool, v.v5, v.b5, v.s5, v.u5 FROM rapida_pos p LEFT JOIN rapida_vigia v "
+                                   "ON v.pool=p.pool WHERE p.mint=? AND p.estado='abierta'", (mint,)).fetchone()
+            if not fila:
+                return
+            mc = self._mc_curva(vs, vt, sol)
+            # el volumen de 5 min sigue viniendo de GeckoTerminal: aquí solo cambia el precio
+            p = {"mc": mc, "v5": fila[1] or 0.0, "b5": fila[2] or 0, "s5": fila[3] or 0, "u5": fila[4] or 0,
+                 "en_vivo": True}
+            self.db.execute("UPDATE rapida_vigia SET mc=? WHERE pool=?", (mc, fila[0]))
+            self.rapida.revisar(fila[0], p, int(t), sol)
+            self.db.commit()
+
+    def _vivo_rn(self, mint, vs, vt, t):
+        sol = self._sol or 150.0
+        with self.lock:
+            c = {"mint": mint, "mc": self._mc_curva(vs, vt, sol), "complete": False}
+            self.db.execute("UPDATE pf_coins SET mc=?, mc_ts=?, max_mc=MAX(max_mc, ?) WHERE mint=?",
+                            (c["mc"], int(t), c["mc"], mint))
+            self.rn_actualizar(c, int(t), sol)
+            self.db.commit()
 
     # ---- cartera simulada "recién nacida" (10 SOL, 0,5 por moneda)
     def rn_caja(self) -> float:

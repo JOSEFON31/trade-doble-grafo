@@ -294,3 +294,25 @@ def test_refresco_gt_lee_actividad_30_min(tmp_path):
     r.gt = GT()
     r._refrescar_gt(["Mpump"], 1_800_000_000, 60.0)
     assert vistos and vistos[0]["tx30"] == 11 and vistos[0]["v30"] == 420.5
+
+
+def test_recien_nacida_y_rapida_en_vivo(tmp_path):
+    class Rel:
+        def __init__(self):
+            self.obs = {}
+
+        def observar(self, fuente, mints):
+            self.obs[fuente] = mints
+    r = Radar(tmp_path, FakePF(), FakeBot())
+    r.relampago = Rel()
+    t = 1_800_000_000
+    c = {"mint": "Apump", "symbol": "A", "name": "A", "creator": "C", "usd_market_cap": 31_000,
+         "created_timestamp": int((t - 600) * 1000), "complete": False}
+    r.ciclo([c], ahora=t)
+    r.pedir_en_vivo()
+    cb = r.relampago.obs["recien_nacida"]["Apump"]
+    r._sol = 60.0
+    vs = 30.0
+    vt = vs / (70_000 / 60 / 1e9)  # el precio en vivo marca 70k: duplicó → vende el 75 %
+    cb("Apump", vs, vt, t + 30)
+    assert r.rn_estado_json()["abiertas"][0]["etapa"] == "loteria"

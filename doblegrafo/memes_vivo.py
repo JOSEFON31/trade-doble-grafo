@@ -576,6 +576,8 @@ def main(argv=None) -> int:
         from .memes_relampago import iniciar
         from .pump_curva import Curvas
         bot.relampago = iniciar(carpeta, lambda: bot.get("sol_usd", 0.0) or 0.0, curvas=Curvas(carpeta))
+        if bot.radar:  # la rápida y la recién nacida reciben el precio en vivo por el mismo canal
+            bot.radar.relampago = bot.relampago
     print(f"Bot de memecoins ({bot.modo}) — visor en http://127.0.0.1:{cfg.puerto}", flush=True)
     try:
         bot.correr()

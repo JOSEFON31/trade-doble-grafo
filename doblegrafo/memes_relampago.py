@@ -63,6 +63,7 @@ class ReglasRelampago:
     max_s: float = 180
     quieto_s: float = 20
     max_vigiladas: int = 150      # suscripciones de Helius a la vez (cuida los créditos)
+    creditos_dia: float = 28000   # Helius cobra 2 créditos por 0,1 MB recibido; el plan gratis trae 1 M al mes
     retraso_s: float = 1.5        # lo que tardaría nuestra orden en entrar al bloque
     comision: float = 0.01        # pump.fun cobra 1 % por lado
     red_sol: float = 0.0005       # comisión de red + prioridad por transacción
@@ -103,6 +104,13 @@ class Relampago:
         self.trades_n = 0
         self.rechazos: dict[str, int] = {}
         self.mensajes = 0
+        db.executescript(SCHEMA)
+        self._dia = time.strftime("%Y-%m-%d")
+        fila = db.execute("SELECT v FROM rel_estado WHERE k=?", ("bytes_" + self._dia,)).fetchone()
+        self.bytes_dia = fila[0] if fila else 0  # sobrevive a reinicios
+        self.conexiones = 0
+        self.observados: dict[str, dict] = {}
+        self.cola = None  # la cola del hilo de Helius, cuando corre
         self.suscritas = 0
         self.conectado = False
         db.executescript(SCHEMA)
@@ -137,6 +145,9 @@ class Relampago:
             if m.get("is_mayhem_mode"):  # variante de 2.000 millones: la curva no guarda SOL real (como Lone)
                 self._rechazo("mayhem")
                 return None
+            if self.agotado():
+                self._rechazo("presupuesto de Helius del día")
+                return None
             if len(self.monedas) >= self.r.max_vigiladas:
                 self._rechazo("límite de vigiladas")
                 return None
@@ -145,8 +156,35 @@ class Relampago:
             self.monedas[mint] = mo
         return mint
 
+    def observar(self, fuente: str, mints: dict) -> None:
+        """Otras carteras (rápida, recién nacida) piden el precio en vivo de sus posiciones abiertas:
+        mints = {mint: callback(mint, vs, vt, t)}. Reemplaza lo que esa fuente pedía antes."""
+        with self.lock:
+            antes = set(self.observados.get(fuente, {}))
+            self.observados[fuente] = dict(mints)
+            todos = {m for d in self.observados.values() for m in d}
+        if self.cola is not None:
+            for m in set(mints) - antes:
+                self.cola.put(("sub", m))
+            for m in antes - set(mints):
+                if m not in todos and m not in self.monedas:
+                    self.cola.put(("unsub", m))
+
+    def curva_de(self, mint: str) -> str:
+        mo = self.monedas.get(mint)
+        return mo.curva if mo else curva_de(mint)
+
     def trade(self, m: dict, t: float) -> None:
         mint = m.get("mint")
+        for d in list(self.observados.values()):
+            cb = d.get(mint)
+            if cb:
+                vs, vt = _f(m.get("vSolInBondingCurve")), _f(m.get("vTokensInBondingCurve"))
+                if vs and vt:
+                    try:
+                        cb(mint, vs, vt, t)
+                    except Exception as e:  # noqa: BLE001 — un error de otra cartera no tumba el canal
+                        log.warning("relámpago/observador: %s: %s", type(e).__name__, e)
         mo = self.monedas.get(mint)
         if not mo:
             return
@@ -178,8 +216,9 @@ class Relampago:
                 mo = self.monedas.get(mint)
                 if mo:
                     self._revisar(mo, t)
+            agotado = self.agotado()
             fuera = [k for k, mo in self.monedas.items()
-                     if t - mo.visto > self.r.max_edad_s and k not in abiertas and
+                     if (agotado or t - mo.visto > self.r.max_edad_s) and k not in abiertas and
                      not any(p["mint"] == k for p in self.pend)]
             for k in fuera:
                 del self.monedas[k]
@@ -274,6 +313,22 @@ class Relampago:
                 self._sumar_caja(cobro)
         self.pend = quedan
 
+    # ---- presupuesto de Helius
+    def sumar_bytes(self, n: int) -> None:
+        dia = time.strftime("%Y-%m-%d")
+        if dia != self._dia:
+            self._dia, self.bytes_dia = dia, 0
+        self.bytes_dia += n
+
+    def creditos_hoy(self) -> float:
+        return 2 * self.bytes_dia / 100_000 + self.conexiones
+
+    def agotado(self) -> bool:
+        return self.creditos_hoy() >= self.r.creditos_dia
+
+    def guardar_consumo(self) -> None:
+        self.db.execute("INSERT OR REPLACE INTO rel_estado VALUES (?, ?)", ("bytes_" + self._dia, self.bytes_dia))
+
     def _rechazo(self, k):
         self.rechazos[k] = self.rechazos.get(k, 0) + 1
 
@@ -299,6 +354,7 @@ class Relampago:
                     "invertido_cerradas": inv or 0.0, "ultimas": ult, "vigiladas": len(self.monedas),
                     "monedas_vistas": self.vistas, "trades_vistos": self.trades_n, "rechazos": dict(self.rechazos),
                     "conectado": self.conectado, "suscritas": self.suscritas, "mensajes_helius": self.mensajes,
+                    "creditos_hoy": round(self.creditos_hoy()), "creditos_dia": r.creditos_dia,
                     "reglas": {"entrada": f"pump.fun ≤{r.max_edad_s / 60:.0f} min; en {r.ventana_s:.0f} s: "
                                           f"≥{r.min_compras} compras de ≥{r.min_wallets} wallets, "
                                           f"≥{r.min_neto_sol:g} SOL netos, compras/ventas ≥{r.min_ratio}; "
@@ -348,7 +404,7 @@ class WS:
         while len(self.buf) < n:
             try:
                 x = self.s.recv(65536)
-            except (socket.timeout, TimeoutError):
+            except (socket.timeout, TimeoutError, ssl.SSLWantReadError):
                 if inicio and not self.buf:
                     raise  # nada llegó: el llamador sigue con lo suyo
                 continue  # a mitad de un mensaje: esperar el resto
@@ -373,7 +429,7 @@ class WS:
         while True:
             try:
                 b1, b2 = self._leer(2, inicio=not partes)
-            except (socket.timeout, TimeoutError):
+            except (socket.timeout, TimeoutError, ssl.SSLWantReadError):
                 return None
             op, n = b1 & 0x0F, b2 & 0x7F
             if n == 126:
@@ -467,10 +523,11 @@ def _trades(rel: Relampago, cola: "queue.Queue", url: str, sol_usd, parar: threa
         n = 0
         try:
             ws = WS(url, timeout=0.5)
+            rel.conexiones += 1
             rel.conectado = True
-            espera, ult_tick = 5, 0.0
+            espera, ult_tick, ult_ping = 5, 0.0, time.time()
             with rel.lock:
-                for mint in list(rel.monedas):
+                for mint in list(rel.monedas) + [m for d in rel.observados.values() for m in d]:
                     cola.put(("sub", mint))
             while not parar.is_set():
                 while True:
@@ -479,12 +536,11 @@ def _trades(rel: Relampago, cola: "queue.Queue", url: str, sol_usd, parar: threa
                     except queue.Empty:
                         break
                     if acc == "sub" and mint not in de_mint and mint not in pedidos.values():
-                        mo = rel.monedas.get(mint)
-                        if mo:
-                            n += 1
-                            pedidos[n] = mint
-                            ws.enviar(json.dumps({"jsonrpc": "2.0", "id": n, "method": "logsSubscribe",
-                                                  "params": [{"mentions": [mo.curva]}, {"commitment": "processed"}]}))
+                        n += 1
+                        pedidos[n] = mint
+                        ws.enviar(json.dumps({"jsonrpc": "2.0", "id": n, "method": "logsSubscribe",
+                                              "params": [{"mentions": [rel.curva_de(mint)]},
+                                                         {"commitment": "processed"}]}))
                     elif acc == "unsub" and mint in de_mint:
                         sid = de_mint.pop(mint)
                         sub_de.pop(sid, None)
@@ -494,6 +550,7 @@ def _trades(rel: Relampago, cola: "queue.Queue", url: str, sol_usd, parar: threa
                 t = time.time()
                 if txt:
                     rel.mensajes += 1
+                    rel.sumar_bytes(len(txt.encode()))
                     try:
                         m = json.loads(txt)
                     except ValueError:
@@ -512,8 +569,17 @@ def _trades(rel: Relampago, cola: "queue.Queue", url: str, sol_usd, parar: threa
                 if t - ult_tick >= 1:
                     ult_tick = t
                     rel.sol_usd = sol_usd() or rel.sol_usd
+                    obs = {m for d in rel.observados.values() for m in d}
                     for mint in rel.tick(t):
-                        cola.put(("unsub", mint))
+                        if mint not in obs:
+                            cola.put(("unsub", mint))
+                    if int(t) % 60 == 0:
+                        with rel.lock:
+                            rel.guardar_consumo()
+                            rel.db.commit()
+                    if t - ult_ping >= 50:  # Helius corta a los 10 min sin actividad
+                        ult_ping = t
+                        ws.enviar("", op=9)
         except Exception as e:  # noqa: BLE001 — se cayó: reconecta y vuelve a suscribir
             log.warning("relámpago/helius: %s: %s", type(e).__name__, e)
         finally:
@@ -533,6 +599,7 @@ def iniciar(carpeta: Path, sol_usd, curvas=None) -> Relampago:
         log.warning("relámpago: sin clave de Helius (vivo/helius.json): no arranca")
         return rel
     parar, cola = threading.Event(), queue.Queue()
+    rel.cola = cola
     threading.Thread(target=_nuevos, args=(rel, cola, parar), daemon=True).start()
     threading.Thread(target=_trades, args=(rel, cola, url.replace("https://", "wss://"), sol_usd, parar),
                      daemon=True).start()

@@ -141,3 +141,29 @@ def test_descarta_mayhem_y_lee_trade_event():
                     "tokenAmount": 42_000.0, "ts": 1_800_000_000, "vSolInBondingCurve": 31.5,
                     "vTokensInBondingCurve": 1_022_000_000.0}]
     assert b58decode(trs[0]["mint"]) == mint
+
+
+def test_presupuesto_de_helius_corta_nuevas():
+    db = sqlite3.connect(":memory:")
+    r = Relampago(db, ReglasRelampago(creditos_dia=100))
+    assert r.token_nuevo(nuevo("Apump"), 0) == "Apump"
+    r.sumar_bytes(5_000_000)  # 5 MB = 100 créditos
+    assert r.agotado() and r.token_nuevo(nuevo("Bpump"), 1) is None
+    assert r.tick(2) == ["Apump"]  # suelta las vigiladas sin posición
+    r.guardar_consumo()
+    assert Relampago(db, ReglasRelampago(creditos_dia=100)).agotado()  # sobrevive a un reinicio
+
+
+def test_observadores_reciben_el_precio_en_vivo():
+    import queue
+    db = sqlite3.connect(":memory:")
+    r = Relampago(db, ReglasRelampago())
+    r.cola = queue.Queue()
+    vistos = []
+    r.observar("rapida", {"Opump": lambda m, vs, vt, t: vistos.append((m, vs, vt))})
+    assert r.cola.get_nowait() == ("sub", "Opump")
+    c = Curva()
+    r.trade(c.op("W", 1.0, mint="Opump"), 5)
+    assert vistos and vistos[0][0] == "Opump" and abs(vistos[0][1] - 31.0) < 1e-9
+    r.observar("rapida", {})
+    assert r.cola.get_nowait() == ("unsub", "Opump")
