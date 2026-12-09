@@ -79,3 +79,16 @@ def test_recien_nacida_no_compra_curva_vacia(tmp_path):
                    "created_timestamp": int((t - 600) * 1000), "complete": False}
     r.ciclo([c("Lpump"), c("Wpump"), c("Xpump")], ahora=t)  # Xpump: sin dato de la curva
     assert [a["symbol"] for a in r.rn_estado_json()["abiertas"]] == ["Wpum"]
+
+
+def test_si_helius_falla_usa_el_nodo_publico():
+    urls = []
+
+    def post(url, cuerpo):
+        urls.append(url)
+        if "helius" in url:
+            raise OSError("429: sin créditos")
+        return {"result": {"value": [{"data": [curva_b64(10 ** 15, 40 * 10 ** 9, 12 * 10 ** 9), "base64"]},
+                                     {"data": [mint_b64(10 ** 15), "base64"]}]}}
+    out = Curvas(post=post, url="https://mainnet.helius-rpc.com/?api-key=x").leer(["Apump"], 60.0)
+    assert out["Apump"]["sol_real"] == 12 and urls[-1] == pump_curva.RPC_PUBLICO

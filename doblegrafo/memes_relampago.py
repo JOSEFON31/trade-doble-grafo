@@ -63,7 +63,7 @@ class ReglasRelampago:
     max_s: float = 180
     quieto_s: float = 20
     max_vigiladas: int = 150      # suscripciones de Helius a la vez (cuida los créditos)
-    creditos_dia: float = 28000   # Helius cobra 2 créditos por 0,1 MB recibido; el plan gratis trae 1 M al mes
+    creditos_dia: float = 0       # tope diario de Helius (2 créditos por 0,1 MB); 0 = sin tope (Juan, 2026-12-09)
     retraso_s: float = 1.5        # lo que tardaría nuestra orden en entrar al bloque
     comision: float = 0.01        # pump.fun cobra 1 % por lado
     red_sol: float = 0.0005       # comisión de red + prioridad por transacción
@@ -324,7 +324,7 @@ class Relampago:
         return 2 * self.bytes_dia / 100_000 + self.conexiones
 
     def agotado(self) -> bool:
-        return self.creditos_hoy() >= self.r.creditos_dia
+        return self.r.creditos_dia > 0 and self.creditos_hoy() >= self.r.creditos_dia
 
     def guardar_consumo(self) -> None:
         self.db.execute("INSERT OR REPLACE INTO rel_estado VALUES (?, ?)", ("bytes_" + self._dia, self.bytes_dia))

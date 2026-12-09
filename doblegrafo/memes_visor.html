@@ -130,7 +130,7 @@ function radar(r){if(!r){$('radar').hidden=true;return}$('radar').hidden=false;
   tabla($('rnab'),['Abierta','Desde','Etapa','Valor','Cobrado','Máx.'],rn.abiertas.slice(0,20).map(p=>[esc(p.symbol),hora(p.ts),esc(p.etapa),f(p.valor,3),f(p.cobrado,3),'x'+f(p.max_mult,1)]));
   tabla($('rnult'),['Cerrada','Salida','Cobró','Máx.','Motivo'],rn.ultimas.map(p=>[esc(p.symbol),hora(p.ts_salida),`<span class="${p.cobrado>=p.sol?'pos':'neg'}">${f(p.cobrado,3)}</span>`,'x'+f(p.max_mult,1),esc(p.motivo)]));}
  const rl=window._rl;if(rl){$('rltot').textContent=f(rl.total,3);const lx=rl.total/rl.capital_ini;$('rlx').innerHTML=`<span class="${lx>=1?'pos':'neg'}">x${f(lx,2)}</span> desde ${f(rl.capital_ini,0)} SOL`;
-  $('rlcaja').textContent=f(rl.caja,3);$('rlcon').textContent=`${rl.conectado?'en vivo':'desconectada'} · ${rl.suscritas} monedas en vivo, ${rl.trades_vistos} operaciones vistas · Helius hoy ${rl.creditos_hoy} de ${rl.creditos_dia} créditos`;
+  $('rlcaja').textContent=f(rl.caja,3);$('rlcon').textContent=`${rl.conectado?'en vivo':'desconectada'} · ${rl.suscritas} monedas en vivo, ${rl.trades_vistos} operaciones vistas · Helius hoy ${rl.creditos_hoy} créditos${rl.creditos_dia?' de '+rl.creditos_dia:' (sin tope)'}`;
   $('rlcer').textContent=rl.cerradas;$('rlgan').textContent=rl.cerradas?`${rl.ganadoras} con ganancia`:'';$('rlab').textContent=rl.abiertas.length;
   $('rlrech').textContent=Object.entries(rl.rechazos).map(([k,v])=>`${k}: ${v}`).join(' · ');
   $('rlreg').textContent=`Entrada: ${rl.reglas.entrada}. Salida: ${rl.reglas.salida}. Simulación: ${rl.reglas.simulacion}.`;

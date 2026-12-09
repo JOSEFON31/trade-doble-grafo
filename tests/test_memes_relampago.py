@@ -150,6 +150,7 @@ def test_presupuesto_de_helius_corta_nuevas():
     r.sumar_bytes(5_000_000)  # 5 MB = 100 créditos
     assert r.agotado() and r.token_nuevo(nuevo("Bpump"), 1) is None
     assert r.tick(2) == ["Apump"]  # suelta las vigiladas sin posición
+    assert not Relampago(sqlite3.connect(":memory:")).agotado()  # por defecto, sin tope
     r.guardar_consumo()
     assert Relampago(db, ReglasRelampago(creditos_dia=100)).agotado()  # sobrevive a un reinicio
 

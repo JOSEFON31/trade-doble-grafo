@@ -128,12 +128,19 @@ class Curvas:
         for i in range(0, len(mints), 50):
             lote = mints[i:i + 50]
             cuentas = [curva_de(m) for m in lote] + lote
-            try:
-                j = self.post(self.url, {"jsonrpc": "2.0", "id": 1, "method": "getMultipleAccounts",
-                                         "params": [cuentas, {"encoding": "base64"}]})
-                vals = ((j or {}).get("result") or {}).get("value") or []
-            except Exception:  # noqa: BLE001 — sin curva este ciclo
+            cuerpo = {"jsonrpc": "2.0", "id": 1, "method": "getMultipleAccounts",
+                      "params": [cuentas, {"encoding": "base64"}]}
+            vals = None
+            for url in dict.fromkeys([self.url, RPC_PUBLICO]):  # si Helius se queda sin créditos: el nodo público
+                try:
+                    j = self.post(url, cuerpo)
+                    vals = ((j or {}).get("result") or {}).get("value")
+                except Exception:  # noqa: BLE001
+                    vals = None
+                if vals is not None:
+                    break
                 self.fallos += 1
+            if not vals:
                 continue
             if len(vals) != len(cuentas):
                 continue
