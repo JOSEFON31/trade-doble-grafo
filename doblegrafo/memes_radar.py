@@ -459,6 +459,11 @@ class Radar:
         if self.gt and monedas is None:  # cartera rápida: una llamada a pools/multi por ciclo
             with self.lock:
                 self.rapida.ciclo(ahora, sol)
+        if self.gt:  # cartera narrativa: precio fresco de sus candidatas antes de decidir (bug del 2026-12-10)
+            with self.lock:
+                frescas = self.narr.por_refrescar(ahora)
+            if frescas:
+                self._refrescar_gt(frescas, ahora, sol)
         with self.lock:
             self.narr.ciclo(ahora, sol)
             self.db.commit()

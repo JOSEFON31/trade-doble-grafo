@@ -187,6 +187,7 @@ class ReglasNarrativa:
     espera_min: float = 15        # tras graduarse: los rugs vacían el pool a los 2–5 min
     ventana_h: float = 12         # las copias suelen salir horas después
     min_mc: float = 25_000
+    fresco_s: float = 300         # solo decide con un precio de los últimos 5 min
     min_frac_grad: float = 0.5    # sigue valiendo ≥ 50 % de lo que valía al graduarse
     max_mc_dato: float = 5e7      # más que eso en una recién graduada es un dato roto (VIDA, AU79…)
     venta_2x: float = 0.75        # igual que la recién nacida: al duplicar vende 75 %, 25 % de lotería
@@ -201,6 +202,13 @@ class Narrativa:
     def __init__(self, db, costo=None, reglas: ReglasNarrativa | None = None):
         self.db, self.costo, self.r = db, costo, reglas or ReglasNarrativa()
         db.executescript(ESQUEMA)
+        if not db.execute("SELECT 1 FROM narr_estado WHERE k='v2'").fetchone():
+            # 2026-12-10: las 3 primeras compras usaron un precio de hasta 4 h (el de la graduación): se anulan
+            db.execute("UPDATE narr_pos SET estado='anulada', motivo=COALESCE(motivo, '') || ' · anulada: precio viejo'")
+            db.execute("DELETE FROM narr_vistos WHERE motivo IN ('entra', 'cayó (¿rug?)', 'cayó tras graduarse')")
+            db.execute("INSERT OR REPLACE INTO narr_estado VALUES ('caja', ?)", (self.r.capital,))
+            db.execute("INSERT INTO narr_estado VALUES ('v2', 1)")
+            db.commit()
 
     def caja(self) -> float:
         r = self.db.execute("SELECT v FROM narr_estado WHERE k='caja'").fetchone()
@@ -234,12 +242,14 @@ class Narrativa:
         self.caja()
         self._claves()
         cands = self.db.execute(
-            "SELECT p.mint, p.symbol, p.mc, p.max_mc, g.grad FROM pf_coins p JOIN "
+            "SELECT p.mint, p.symbol, p.mc, p.max_mc, g.grad, p.mc_ts FROM pf_coins p JOIN "
             "(SELECT mint, MIN(ts) AS grad FROM pf_fotos WHERE complete=1 GROUP BY mint) g ON g.mint=p.mint "
             "WHERE p.mint NOT IN (SELECT mint FROM narr_vistos) AND g.grad BETWEEN ? AND ?",
             (ahora - r.ventana_h * 3600, ahora - r.espera_min * 60)).fetchall()
         n = 0
-        for mint, sym, mc, max_mc, grad in cands:
+        for mint, sym, mc, max_mc, grad, mc_ts in cands:
+            if ahora - (mc_ts or 0) > r.fresco_s:
+                continue  # precio viejo: el radar lo refresca antes del próximo ciclo (por_refrescar)
             motivo = self._evaluar(mint, mc, max_mc, grad)
             if motivo == "espera":
                 continue  # aún sin copias: puede que salgan más tarde
@@ -256,6 +266,16 @@ class Narrativa:
                         "(SELECT mint, MIN(ts) AS grad FROM pf_fotos WHERE complete=1 GROUP BY mint) "
                         "WHERE grad < ?", (ahora, ahora - r.ventana_h * 3600))
         return n
+
+    def por_refrescar(self, ahora: int, limite: int = 60) -> list[str]:
+        """Candidatas (graduadas en la ventana, aún sin decidir) cuyo precio tiene más de 5 min."""
+        r = self.r
+        return [x[0] for x in self.db.execute(
+            "SELECT p.mint FROM pf_coins p JOIN "
+            "(SELECT mint, MIN(ts) AS grad FROM pf_fotos WHERE complete=1 GROUP BY mint) g ON g.mint=p.mint "
+            "WHERE p.mint NOT IN (SELECT mint FROM narr_vistos) AND g.grad BETWEEN ? AND ? AND COALESCE(p.mc_ts, 0)<? "
+            "ORDER BY g.grad DESC LIMIT ?",
+            (ahora - r.ventana_h * 3600, ahora - r.espera_min * 60, ahora - r.fresco_s + 60, limite))]
 
     def _evaluar(self, mint, mc, max_mc, grad) -> str:
         r = self.r
