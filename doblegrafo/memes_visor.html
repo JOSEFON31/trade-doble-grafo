@@ -58,6 +58,16 @@ button{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-
   </div>
   <div class="two"><table id="rnab"></table><table id="rnult"></table></div>
 </div>
+<div class="card"><h2>Cartera narrativa · primera graduada de un grupo con copias (papel, 10 SOL)</h2>
+  <div class="small mut" id="nrreg" style="margin-bottom:8px"></div>
+  <div class="grid" style="margin-bottom:8px">
+    <div class="kpi"><div class="l">Total (SOL)</div><div class="v" id="nrtot">–</div><div class="l" id="nrx"></div></div>
+    <div class="kpi"><div class="l">Caja</div><div class="v" id="nrcaja">–</div></div>
+    <div class="kpi"><div class="l">Cerradas</div><div class="v" id="nrcer">–</div><div class="l" id="nrgan"></div></div>
+    <div class="kpi"><div class="l">Evaluadas</div><div class="v" id="nrab">–</div><div class="l" id="nrev"></div></div>
+  </div>
+  <div class="two"><table id="nrabt"></table><table id="nrult"></table></div>
+</div>
 <div class="card"><h2>Cartera relámpago · pump.fun en tiempo real (papel, 10 SOL)</h2>
   <div class="small mut" id="rlreg" style="margin-bottom:8px"></div>
   <div class="grid" style="margin-bottom:8px">
@@ -129,6 +139,12 @@ function radar(r){if(!r){$('radar').hidden=true;return}$('radar').hidden=false;
   $('rncaja').textContent=f(rn.caja,3);$('rncer').textContent=rn.cerradas;$('rngan').textContent=rn.cerradas?`${rn.ganadoras} con ganancia`:'';$('rnmej').textContent='x'+f(rn.mejor_mult,1);
   tabla($('rnab'),['Abierta','Desde','Etapa','Valor','Cobrado','Máx.'],rn.abiertas.slice(0,20).map(p=>[esc(p.symbol),hora(p.ts),esc(p.etapa),f(p.valor,3),f(p.cobrado,3),'x'+f(p.max_mult,1)]));
   tabla($('rnult'),['Cerrada','Salida','Cobró','Máx.','Motivo'],rn.ultimas.map(p=>[esc(p.symbol),hora(p.ts_salida),`<span class="${p.cobrado>=p.sol?'pos':'neg'}">${f(p.cobrado,3)}</span>`,'x'+f(p.max_mult,1),esc(p.motivo)]));}
+ const nr=r.narrativa;if(nr){$('nrtot').textContent=f(nr.total,3);const nx=nr.total/nr.capital_ini;$('nrx').innerHTML=`<span class="${nx>=1?'pos':'neg'}">x${f(nx,2)}</span> desde ${f(nr.capital_ini,0)} SOL`;
+  $('nrcaja').textContent=f(nr.caja,3);$('nrcer').textContent=nr.cerradas;$('nrgan').textContent=nr.cerradas?`${nr.ganadoras} con ganancia`:'';
+  $('nrab').textContent=Object.values(nr.evaluadas).reduce((a,b)=>a+b,0);$('nrev').textContent=Object.entries(nr.evaluadas).map(([k,v])=>`${k}: ${v}`).join(' · ');
+  $('nrreg').textContent='Reglas: '+nr.reglas;
+  tabla($('nrabt'),['Abierta','Desde','Grupo','Valor','Máx.','Etapa'],nr.abiertas.map(p=>[esc(p.symbol),hora(p.ts),p.grupo,f(p.valor,3),'x'+f(p.max_mult,2),esc(p.etapa)]));
+  tabla($('nrult'),['Cerrada','Salió','Grupo','Cobró','Máx.','Motivo'],nr.ultimas.map(p=>[esc(p.symbol),hora(p.ts_salida),p.grupo,`<span class="${p.cobrado>=p.sol?'pos':'neg'}">${f(p.cobrado,3)}</span>`,'x'+f(p.max_mult,2),esc(p.motivo)]));}
  const rl=window._rl;if(rl){$('rltot').textContent=f(rl.total,3);const lx=rl.total/rl.capital_ini;$('rlx').innerHTML=`<span class="${lx>=1?'pos':'neg'}">x${f(lx,2)}</span> desde ${f(rl.capital_ini,0)} SOL`;
   $('rlcaja').textContent=f(rl.caja,3);$('rlcon').textContent=`${rl.conectado?'en vivo':'desconectada'} · ${rl.suscritas} monedas en vivo, ${rl.trades_vistos} operaciones vistas · Helius hoy ${rl.creditos_hoy} créditos${rl.creditos_dia?' de '+rl.creditos_dia:' (sin tope)'}`;
   $('rlcer').textContent=rl.cerradas;$('rlgan').textContent=rl.cerradas?`${rl.ganadoras} con ganancia`:'';$('rlab').textContent=rl.abiertas.length;

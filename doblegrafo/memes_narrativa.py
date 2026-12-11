@@ -158,3 +158,181 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# ================================================================ cartera "narrativa" (papel), 2026-12-10
+# Juan: "para mí un 42 % es bueno, aplícalo ya, que lo use en papel". En 36 grupos con graduada, la primera en
+# graduarse fue la que más subió el 42 % de las veces (azar 28 %). Comprar justo al graduarse atrae rugs (la
+# recién nacida perdió 20 de 20 así), por eso espera 15 min y exige que la moneda siga entera.
+from dataclasses import dataclass  # noqa: E402
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS narr_clave (mint TEXT PRIMARY KEY, k1 TEXT, k2 TEXT, created_ts INTEGER);
+CREATE INDEX IF NOT EXISTS narr_k1 ON narr_clave (k1);
+CREATE INDEX IF NOT EXISTS narr_k2 ON narr_clave (k2);
+CREATE TABLE IF NOT EXISTS narr_vistos (mint TEXT PRIMARY KEY, ts INTEGER, motivo TEXT);
+CREATE TABLE IF NOT EXISTS narr_pos (
+  id INTEGER PRIMARY KEY, mint TEXT UNIQUE, symbol TEXT, ts INTEGER, sol REAL, entrada REAL, grupo INTEGER,
+  resto REAL DEFAULT 1, cobrado REAL DEFAULT 0, pico REAL, max_mult REAL DEFAULT 1, etapa TEXT DEFAULT 'inicial',
+  estado TEXT DEFAULT 'abierta', ts_salida INTEGER, motivo TEXT);
+CREATE TABLE IF NOT EXISTS narr_estado (k TEXT PRIMARY KEY, v REAL);
+"""
+
+
+@dataclass
+class ReglasNarrativa:
+    capital: float = 10.0
+    apuesta: float = 0.5
+    min_grupo: int = 3            # la moneda + ≥ 2 copias del mismo nombre en 72 h
+    espera_min: float = 15        # tras graduarse: los rugs vacían el pool a los 2–5 min
+    ventana_h: float = 12         # las copias suelen salir horas después
+    min_mc: float = 25_000
+    min_frac_grad: float = 0.5    # sigue valiendo ≥ 50 % de lo que valía al graduarse
+    max_mc_dato: float = 5e7      # más que eso en una recién graduada es un dato roto (VIDA, AU79…)
+    venta_2x: float = 0.75        # igual que la recién nacida: al duplicar vende 75 %, 25 % de lotería
+    stop: float = 0.6             # antes de duplicar: sale si cae 40 %
+    horas_sin_2x: float = 72
+    loteria_trail_desde: float = 10.0
+    loteria_dias: float = 30
+    muerta: float = 0.02
+
+
+class Narrativa:
+    def __init__(self, db, costo=None, reglas: ReglasNarrativa | None = None):
+        self.db, self.costo, self.r = db, costo, reglas or ReglasNarrativa()
+        db.executescript(ESQUEMA)
+
+    def caja(self) -> float:
+        r = self.db.execute("SELECT v FROM narr_estado WHERE k='caja'").fetchone()
+        if r is None:
+            self.db.execute("INSERT INTO narr_estado VALUES ('caja', ?)", (self.r.capital,))
+            return self.r.capital
+        return r[0]
+
+    def _claves(self, limite: int = 3000) -> None:
+        filas = self.db.execute("SELECT mint, symbol, name, created_ts FROM pf_coins WHERE mint NOT IN "
+                                "(SELECT mint FROM narr_clave) AND created_ts>0 LIMIT ?", (limite,)).fetchall()
+        self.db.executemany("INSERT OR IGNORE INTO narr_clave VALUES (?,?,?,?)",
+                            [(m, clave(s), clave(n), ct) for m, s, n, ct in filas])
+
+    def grupo(self, mint: str) -> list[tuple]:
+        """Monedas con el mismo nombre normalizado (por ticker o por nombre) lanzadas en ±72 h."""
+        f = self.db.execute("SELECT k1, k2, created_ts FROM narr_clave WHERE mint=?", (mint,)).fetchone()
+        if not f:
+            return []
+        ks = [k for k in {f[0], f[1]} if k and len(k) >= 3]
+        if not ks:
+            return []
+        q = ",".join("?" * len(ks))
+        return self.db.execute(
+            f"SELECT c.mint, c.created_ts, (SELECT MIN(ts) FROM pf_fotos WHERE mint=c.mint AND complete=1) "
+            f"FROM narr_clave c WHERE (c.k1 IN ({q}) OR c.k2 IN ({q})) AND ABS(c.created_ts-?)<=?",
+            (*ks, *ks, f[2], VENTANA_S)).fetchall()
+
+    def ciclo(self, ahora: int, sol: float) -> int:
+        r = self.r
+        self.caja()
+        self._claves()
+        cands = self.db.execute(
+            "SELECT p.mint, p.symbol, p.mc, p.max_mc, g.grad FROM pf_coins p JOIN "
+            "(SELECT mint, MIN(ts) AS grad FROM pf_fotos WHERE complete=1 GROUP BY mint) g ON g.mint=p.mint "
+            "WHERE p.mint NOT IN (SELECT mint FROM narr_vistos) AND g.grad BETWEEN ? AND ?",
+            (ahora - r.ventana_h * 3600, ahora - r.espera_min * 60)).fetchall()
+        n = 0
+        for mint, sym, mc, max_mc, grad in cands:
+            motivo = self._evaluar(mint, mc, max_mc, grad)
+            if motivo == "espera":
+                continue  # aún sin copias: puede que salgan más tarde
+            self.db.execute("INSERT OR REPLACE INTO narr_vistos VALUES (?,?,?)", (mint, ahora, motivo))
+            if motivo == "entra" and self.caja() >= r.apuesta - 1e-9:
+                c = self.costo("graduada", r.apuesta * sol, mc, sol) / 2 if self.costo else 0.0
+                self.db.execute("INSERT OR IGNORE INTO narr_pos (mint, symbol, ts, sol, entrada, grupo, pico) "
+                                "VALUES (?,?,?,?,?,?,?)", (mint, sym, ahora, r.apuesta, mc * (1 + c),
+                                                            len(self.grupo(mint)), mc))
+                self.db.execute("UPDATE narr_estado SET v=v-? WHERE k='caja'", (r.apuesta,))
+                n += 1
+        # las que vencieron la ventana sin copias quedan vistas
+        self.db.execute("INSERT OR IGNORE INTO narr_vistos SELECT mint, ?, 'sin copias' FROM "
+                        "(SELECT mint, MIN(ts) AS grad FROM pf_fotos WHERE complete=1 GROUP BY mint) "
+                        "WHERE grad < ?", (ahora, ahora - r.ventana_h * 3600))
+        return n
+
+    def _evaluar(self, mint, mc, max_mc, grad) -> str:
+        r = self.r
+        if (max_mc or 0) > r.max_mc_dato:
+            return "dato roto"
+        g = self.grupo(mint)
+        otras = [x for x in g if x[0] != mint and x[2] is not None and x[2] < grad]
+        if otras:
+            return "no fue la primera graduada"
+        if not mc or mc < r.min_mc:
+            return "cayó (¿rug?)"
+        f = self.db.execute("SELECT mc FROM pf_fotos WHERE mint=? AND ts>=? ORDER BY ts LIMIT 1",
+                            (mint, grad)).fetchone()
+        if f and f[0] and mc < r.min_frac_grad * f[0]:
+            return "cayó tras graduarse"
+        if len(g) < r.min_grupo:
+            return "espera"
+        return "entra"
+
+    def actualizar(self, c, ahora, sol_usd):
+        e = self.r
+        for pid, ts, sol, entrada, resto, cobrado, pico, mx, etapa in self.db.execute(
+                "SELECT id, ts, sol, entrada, resto, cobrado, pico, max_mult, etapa FROM narr_pos "
+                "WHERE estado='abierta' AND mint=?", (c["mint"],)).fetchall():
+            m = c["mc"] / entrada
+            pico, mx = max(pico, c["mc"]), max(mx, m)
+            neto = 1 - (self.costo("graduada", sol * resto * m * sol_usd, c["mc"], sol_usd) / 2 if self.costo else 0)
+            vende, motivo = 0.0, None
+            if etapa == "inicial":
+                if m >= 2:
+                    vende, etapa = e.venta_2x, "loteria"
+                elif m <= e.stop:
+                    vende, motivo = resto, "stop"
+                elif ahora - ts >= e.horas_sin_2x * 3600:
+                    vende, motivo = resto, "sin duplicar en 72 h"
+            else:
+                if m <= e.muerta:
+                    vende, motivo, neto = resto, "lotería perdida", 0.0
+                elif mx >= e.loteria_trail_desde and c["mc"] <= pico * 0.5:
+                    vende, motivo = resto, f"lotería cobrada (pico x{mx:.0f})"
+                elif ahora - ts >= e.loteria_dias * 86400:
+                    vende, motivo = resto, "lotería vencida (30 días)"
+            if vende:
+                cobro = sol * vende * m * neto
+                cobrado += cobro
+                resto -= vende
+                self.db.execute("UPDATE narr_estado SET v=v+? WHERE k='caja'", (cobro,))
+            if motivo or resto <= 1e-9:
+                self.db.execute("UPDATE narr_pos SET resto=0, cobrado=?, pico=?, max_mult=?, etapa=?, estado='cerrada', "
+                                "ts_salida=?, motivo=? WHERE id=?", (cobrado, pico, mx, etapa, ahora, motivo, pid))
+            else:
+                self.db.execute("UPDATE narr_pos SET resto=?, cobrado=?, pico=?, max_mult=?, etapa=? WHERE id=?",
+                                (resto, cobrado, pico, mx, etapa, pid))
+
+    def abiertas(self) -> list[str]:
+        return [x[0] for x in self.db.execute("SELECT mint FROM narr_pos WHERE estado='abierta'")]
+
+    def estado_json(self) -> dict:
+        caja = self.caja()
+        ab, valor = [], 0.0
+        for sym, ts, sol, entrada, resto, cobrado, mx, etapa, mc, grupo in self.db.execute(
+                "SELECT n.symbol, n.ts, n.sol, n.entrada, n.resto, n.cobrado, n.max_mult, n.etapa, p.mc, n.grupo "
+                "FROM narr_pos n LEFT JOIN pf_coins p ON p.mint=n.mint WHERE n.estado='abierta' ORDER BY n.ts DESC"):
+            v = sol * resto * ((mc or entrada) / entrada)
+            valor += v
+            ab.append({"symbol": sym, "ts": ts, "valor": v, "cobrado": cobrado, "max_mult": mx, "etapa": etapa,
+                       "grupo": grupo})
+        k = self.db.execute("SELECT COUNT(*), SUM(cobrado>sol), SUM(cobrado), SUM(sol) FROM narr_pos "
+                            "WHERE estado='cerrada'").fetchone()
+        ult = [dict(zip(("symbol", "ts_salida", "sol", "cobrado", "max_mult", "motivo", "grupo"), x))
+               for x in self.db.execute("SELECT symbol, ts_salida, sol, cobrado, max_mult, motivo, grupo FROM narr_pos "
+                                        "WHERE estado='cerrada' ORDER BY ts_salida DESC LIMIT 20")]
+        motivos = dict(self.db.execute("SELECT motivo, COUNT(*) FROM narr_vistos GROUP BY motivo").fetchall())
+        r = self.r
+        return {"capital_ini": r.capital, "caja": caja, "valor_abiertas": valor, "total": caja + valor,
+                "abiertas": ab, "cerradas": k[0] or 0, "ganadoras": k[1] or 0, "ultimas": ult, "evaluadas": motivos,
+                "reglas": f"primera graduada de un grupo de ≥{r.min_grupo} monedas con el mismo nombre (72 h); "
+                          f"entra {r.espera_min:.0f} min–{r.ventana_h:.0f} h tras graduarse si vale ≥{r.min_mc / 1000:.0f}k "
+                          f"y ≥{r.min_frac_grad:.0%} de lo que valía al graduarse; 2x: vende 75 %, 25 % lotería; "
+                          f"stop −{1 - r.stop:.0%}, 72 h"}

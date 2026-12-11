@@ -47,6 +47,7 @@ from .memes import NARRATIVAS, GENERICA, narrativas_de
 from .memes_datos import STABLE_OR_MAJOR
 from .memes_rapida import Rapida
 from .pump_curva import Curvas
+from .memes_narrativa import Narrativa
 
 PF = "https://frontend-api-v3.pump.fun"
 GT = "https://api.geckoterminal.com/api/v2"
@@ -137,6 +138,11 @@ class RecienNacida:
 
 
 
+def salto_imposible(antes: float | None, ahora: float) -> bool:
+    """x100 de golpe hasta varios millones entre dos lecturas: precio roto de la fuente, no un pump."""
+    return bool(antes) and antes > 0 and ahora > 100 * antes and ahora > 5e6
+
+
 def conectar(ruta: Path) -> sqlite3.Connection:
     db = sqlite3.connect(ruta, timeout=30, check_same_thread=False)
     db.execute("PRAGMA journal_mode=WAL")
@@ -149,7 +155,8 @@ def limpiar_ajenas(db: sqlite3.Connection) -> None:
     """Borra lo que entró antes del filtro: market cap imposible (pools vaciados con fdv de miles de millones)."""
     malas = [r[0] for r in db.execute(
         "SELECT mint FROM pf_coins WHERE max_mc>? OR (complete=0 AND max_mc>500000) "
-        "OR (created_ts>0 AND visto_ts-created_ts>?) OR symbol GLOB 'w[A-Z][A-Z]*'", (MAX_MC, MAX_EDAD_S))]
+        "OR (created_ts>0 AND visto_ts-created_ts>?) OR symbol GLOB 'w[A-Z][A-Z]*' "
+        "OR (max_mc>5e7 AND mc<max_mc/1000)", (MAX_MC, MAX_EDAD_S))]  # 2026-12-10: VIDA, AU79… precios rotos
     for m in malas:
         for t in ("pf_coins", "pf_fotos", "radar", "wallet_compras", "pf_pos"):
             db.execute(f"DELETE FROM {t} WHERE mint=?", (m,))
@@ -309,7 +316,8 @@ class Radar:
         self.esc = esc or Escalera()
         self.db = conectar(carpeta / "radar.db")
         self.curvas = curvas if curvas is not None else (Curvas(carpeta) if gt else None)
-        self.rapida = Rapida(self.db, gt, costo=costo_ida_vuelta, curvas=self.curvas)  # cartera rápida (papel), ver memes_rapida
+        self.rapida = Rapida(self.db, gt, costo=costo_ida_vuelta, curvas=self.curvas)
+        self.narr = Narrativa(self.db, costo=costo_ida_vuelta)  # cartera "narrativa" (papel), memes_narrativa  # cartera rápida (papel), ver memes_rapida
         self.lock = threading.RLock()
         self.relampago = None  # canal en vivo (memes_relampago): precio al segundo de las posiciones abiertas
         self._sol = 0.0
@@ -443,11 +451,17 @@ class Radar:
                 mints = [r[0] for r in self.db.execute(
                     "SELECT r.mint FROM rn_pos r JOIN pf_coins p ON p.mint=r.mint WHERE r.estado='abierta' "
                     "AND p.mc_ts<? ORDER BY r.etapa, r.ts DESC LIMIT 60", (ahora - 60,))]
+                mints += [r[0] for r in self.db.execute(
+                    "SELECT n.mint FROM narr_pos n JOIN pf_coins p ON p.mint=n.mint WHERE n.estado='abierta' "
+                    "AND p.mc_ts<? LIMIT 30", (ahora - 60,))]
             if mints:
                 self._refrescar_gt(mints, ahora, sol)
         if self.gt and monedas is None:  # cartera rápida: una llamada a pools/multi por ciclo
             with self.lock:
                 self.rapida.ciclo(ahora, sol)
+        with self.lock:
+            self.narr.ciclo(ahora, sol)
+            self.db.commit()
         self.pedir_en_vivo()
         if ahora - self._ultimo_aprendizaje >= 3600:
             self.refrescar_olvidadas(ahora, sol)
@@ -457,7 +471,9 @@ class Radar:
         return nuevas
 
     def _procesar(self, c: dict, ahora: int, sol: float) -> int:
-        prev = self.db.execute("SELECT max_mc FROM pf_coins WHERE mint=?", (c["mint"],)).fetchone()
+        prev = self.db.execute("SELECT max_mc, mc FROM pf_coins WHERE mint=?", (c["mint"],)).fetchone()
+        if prev is not None and salto_imposible(prev[1], c["mc"]):
+            return 0  # dato roto de la fuente (VIDA, AU79: ~1.000 M por horas): no se guarda
         if prev is None and (c["mc"] < MIN_MC_FOTO or not c.get("entra", True)
                          or (c.get("created_ts") and ahora - c["created_ts"] > MAX_EDAD_S)):
             return 0  # basura que nunca pasó por el radar; las que ya seguimos se siguen aunque caigan
@@ -557,9 +573,12 @@ class Radar:
                 pools = [p.get("id") for p in (((it.get("relationships") or {}).get("top_pools") or {})
                                               .get("data") or [])]
                 with self.lock:
-                    fila = self.db.execute("SELECT symbol, complete, pool FROM pf_coins WHERE mint=?",
+                    fila = self.db.execute("SELECT symbol, complete, pool, mc FROM pf_coins WHERE mint=?",
                                            (m,)).fetchone()
                     if not fila:
+                        continue
+                    if salto_imposible(fila[3], mc):
+                        vistos.add(m)
                         continue
                     vistos.add(m)
                     completa = bool(fila[1]) or any(dex_de.get(p) == "pumpswap" for p in pools)
@@ -903,6 +922,7 @@ class Radar:
 
     def actualizar_posiciones(self, c, ahora, sol):
         self.rn_actualizar(c, ahora, sol)
+        self.narr.actualizar(c, ahora, sol)
         for pid, ts, usd, entrada, pico, resto, cobrado_usd in self.db.execute(
                 "SELECT id, ts, usd, entrada, pico, resto, cobrado_usd FROM pf_pos WHERE estado='abierta' AND mint=?",
                 (c["mint"],)).fetchall():
@@ -1044,4 +1064,5 @@ class Radar:
                 "pf_posiciones": pos, "monedas_vistas": q("SELECT COUNT(*) FROM pf_coins")[0][0],
                 "entradas": tot[0], "maduras": tot[1] or 0, "ganadoras": tot[2] or 0,
                 "patron_listo": len(self.patron.X) >= 100 and sum(self.patron.y) >= 5,
-                "recien_nacida": self.rn_estado_json(), "rapida": self.rapida.estado_json()}
+                "recien_nacida": self.rn_estado_json(), "rapida": self.rapida.estado_json(),
+                "narrativa": self.narr.estado_json()}
