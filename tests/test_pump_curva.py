@@ -5,7 +5,7 @@ import time
 
 from doblegrafo import pump_curva
 from doblegrafo.memes_radar import Radar, costo_ida_vuelta
-from doblegrafo.memes_rapida import Rapida
+from doblegrafo.memes_rapida import Rapida, ReglasRapida
 from doblegrafo.pump_curva import Curvas, b58decode, b58encode, decodificar
 from test_memes_radar import FakeBot, FakePF
 from test_memes_rapida import FakeGT, pool_gt
@@ -60,7 +60,7 @@ def test_rapida_no_compra_curva_sin_sol_real_y_usa_precio_del_contrato():
     gt = FakeGT()
     cur = FakeCurvas({"Lpump": {"sol_real": 0.0, "completa": False, "mc": 9000.0},
                       "Wpump": {"sol_real": 24.6, "completa": False, "mc": 9300.0}})
-    r = Rapida(db, gt, costo=costo_ida_vuelta, curvas=cur)
+    r = Rapida(db, gt, ReglasRapida(activa=True), costo=costo_ida_vuelta, curvas=cur)
     ahora = int(time.time())
     for k in ("L", "W"):
         gt.pools[k] = pool_gt(k, f"{k}pump", 9000, 2000, 30, 10, 20, ahora - 300)

@@ -530,7 +530,9 @@ def main(argv=None) -> int:
     c.add_argument("--capital-sol", type=float, default=1.0)
     c.add_argument("--sin-recolector", action="store_true")
     c.add_argument("--sin-radar", action="store_true", help="sin radar de pump.fun ni sombras")
-    c.add_argument("--sin-relampago", action="store_true", help="sin la cartera en tiempo real (PumpPortal)")
+    c.add_argument("--sin-relampago", action="store_true", help="sin el canal en vivo (PumpPortal + Helius)")
+    c.add_argument("--relampago-compra", action="store_true",
+                   help="la relámpago vuelve a comprar (apagada desde el 2026-12-10: perdió 95 %)")
     sub.add_parser("instalar-inicio")
     sub.add_parser("quitar-inicio")
     sub.add_parser("plantilla-real")
@@ -575,7 +577,8 @@ def main(argv=None) -> int:
     if not a.sin_relampago:
         from .memes_relampago import iniciar
         from .pump_curva import Curvas
-        bot.relampago = iniciar(carpeta, lambda: bot.get("sol_usd", 0.0) or 0.0, curvas=Curvas(carpeta))
+        bot.relampago = iniciar(carpeta, lambda: bot.get("sol_usd", 0.0) or 0.0, curvas=Curvas(carpeta),
+                                escanear=a.relampago_compra)
         if bot.radar:  # la rápida y la recién nacida reciben el precio en vivo por el mismo canal
             bot.radar.relampago = bot.relampago
     print(f"Bot de memecoins ({bot.modo}) — visor en http://127.0.0.1:{cfg.puerto}", flush=True)

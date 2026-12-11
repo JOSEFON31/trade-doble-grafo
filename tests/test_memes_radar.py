@@ -316,3 +316,16 @@ def test_recien_nacida_y_rapida_en_vivo(tmp_path):
     vt = vs / (70_000 / 60 / 1e9)  # el precio en vivo marca 70k: duplicó → vende el 75 %
     cb("Apump", vs, vt, t + 30)
     assert r.rn_estado_json()["abiertas"][0]["etapa"] == "loteria"
+
+
+def test_recien_nacida_solo_en_curva_y_etapa_nueva(tmp_path):
+    r = Radar(tmp_path, FakePF(), FakeBot())
+    t = 1_800_000_000
+    c = lambda m, comp: {"mint": m, "symbol": m[:4], "name": m, "creator": "C", "usd_market_cap": 46_000,  # noqa: E731
+                         "created_timestamp": int((t - 600) * 1000), "complete": comp, "_liq": "20000"}
+    r.ciclo([c("Gpump", True), c("Cpump", False)], ahora=t)
+    assert [a["symbol"] for a in r.rn_estado_json()["abiertas"]] == ["Cpum"]
+    # una base vieja sin "etapa2": la caja vuelve a 10 y lo anterior queda como historial
+    r.db.execute("DELETE FROM rn_estado WHERE k='etapa2'")
+    r.db.execute("UPDATE rn_estado SET v=0.36 WHERE k='caja'")
+    assert r.rn_caja() == 10 and r.rn_estado_json()["abiertas"] == []

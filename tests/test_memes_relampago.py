@@ -168,3 +168,11 @@ def test_observadores_reciben_el_precio_en_vivo():
     assert vistos and vistos[0][0] == "Opump" and abs(vistos[0][1] - 31.0) < 1e-9
     r.observar("rapida", {})
     assert r.cola.get_nowait() == ("unsub", "Opump")
+
+
+def test_sin_escanear_solo_registra_lanzamientos():
+    db = sqlite3.connect(":memory:")
+    r = Relampago(db, ReglasRelampago(), escanear=False)
+    assert r.token_nuevo({**nuevo("Apump"), "name": "Pepe Coin"}, 5) is None
+    assert db.execute("SELECT mint, name FROM lanzamientos").fetchall() == [("Apump", "Pepe Coin")]
+    assert r.monedas == {}

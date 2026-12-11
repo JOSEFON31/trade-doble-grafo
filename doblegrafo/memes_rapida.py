@@ -61,6 +61,7 @@ class ReglasRapida:
     quieta_tx: int = 5            # ... menos de 5 compras+ventas
     quieta_usd: float = 150.0     # ... o menos de 150 USD en los últimos 5 min
     min_sol_real: float = 3.0     # SOL de verdad dentro de la curva (2026-12-09)
+    activa: bool = False          # 2026-12-10, Juan (plan A): pausada; 154 ops, 24 % ganadas, media 0,88x
     lote: int = 30                # pools por llamada a pools/multi
 
 
@@ -186,6 +187,8 @@ class Rapida:
         return None
 
     def quizas_entrar(self, p: dict, mc_prev: float | None, ahora: int, sol_usd: float) -> bool:
+        if not self.r.activa:
+            return False
         if self.señal(p, mc_prev, ahora, sol_usd) is not None:
             return False
         if self.caja() < self.r.apuesta - 1e-9 or self.db.execute(

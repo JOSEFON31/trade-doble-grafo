@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS rel_pos (
   pico REAL, estado TEXT DEFAULT 'abierta', ts_salida REAL, cobrado REAL, mult REAL, motivo TEXT, ficha TEXT,
   vs REAL, vt REAL);
 CREATE TABLE IF NOT EXISTS rel_estado (k TEXT PRIMARY KEY, v REAL);
+CREATE TABLE IF NOT EXISTS lanzamientos (mint TEXT PRIMARY KEY, symbol TEXT, name TEXT, ts REAL, creador TEXT,
+  mayhem INTEGER, vsol REAL);
 """
 
 
@@ -92,10 +94,11 @@ class Moneda:
 
 
 class Relampago:
-    def __init__(self, db, reglas: ReglasRelampago | None = None, curvas=None):
+    def __init__(self, db, reglas: ReglasRelampago | None = None, curvas=None, escanear: bool = True):
         self.db = db
         self.r = reglas or ReglasRelampago()
         self.curvas = curvas  # pump_curva.Curvas: SOL real en la curva antes de comprar
+        self.escanear = escanear  # False (plan A, 2026-12-10): no compra; solo canal en vivo y registro de lanzamientos
         self.monedas: dict[str, Moneda] = {}
         self.pend: list[dict] = []  # órdenes esperando su retraso
         self.lock = threading.RLock()
@@ -110,6 +113,7 @@ class Relampago:
         self.bytes_dia = fila[0] if fila else 0  # sobrevive a reinicios
         self.conexiones = 0
         self.observados: dict[str, dict] = {}
+        self.lanzados = 0
         self.cola = None  # la cola del hilo de Helius, cuando corre
         self.suscritas = 0
         self.conectado = False
@@ -139,6 +143,19 @@ class Relampago:
         """Devuelve el mint al que hay que suscribirse, o None."""
         mint = m.get("mint")
         if not mint or m.get("pool", "pump") != "pump" or mint in self.monedas:
+            return None
+        try:  # todos los lanzamientos, para el grafo de narrativas (copias del mismo nombre)
+            with self.lock:
+                self.db.execute("INSERT OR IGNORE INTO lanzamientos VALUES (?,?,?,?,?,?,?)",
+                                (mint, (m.get("symbol") or "")[:40], (m.get("name") or "")[:80], t,
+                                 m.get("traderPublicKey") or "", int(bool(m.get("is_mayhem_mode"))),
+                                 _f(m.get("vSolInBondingCurve"))))
+                self.lanzados += 1
+                if self.lanzados % 20 == 0:
+                    self.db.commit()
+        except Exception as e:  # noqa: BLE001
+            log.warning("relámpago/lanzamientos: %s", e)
+        if not self.escanear:
             return None
         with self.lock:
             self.vistas += 1
@@ -353,7 +370,7 @@ class Relampago:
                     "abiertas": abiertas, "cerradas": n or 0, "ganadoras": gan or 0, "cobrado": cob or 0.0,
                     "invertido_cerradas": inv or 0.0, "ultimas": ult, "vigiladas": len(self.monedas),
                     "monedas_vistas": self.vistas, "trades_vistos": self.trades_n, "rechazos": dict(self.rechazos),
-                    "conectado": self.conectado, "suscritas": self.suscritas, "mensajes_helius": self.mensajes,
+                    "conectado": self.conectado, "comprando": self.escanear, "lanzamientos": self.lanzados, "suscritas": self.suscritas, "mensajes_helius": self.mensajes,
                     "creditos_hoy": round(self.creditos_hoy()), "creditos_dia": r.creditos_dia,
                     "reglas": {"entrada": f"pump.fun ≤{r.max_edad_s / 60:.0f} min; en {r.ventana_s:.0f} s: "
                                           f"≥{r.min_compras} compras de ≥{r.min_wallets} wallets, "
@@ -590,10 +607,10 @@ def _trades(rel: Relampago, cola: "queue.Queue", url: str, sol_usd, parar: threa
         espera = min(espera * 2, 120)
 
 
-def iniciar(carpeta: Path, sol_usd, curvas=None) -> Relampago:
+def iniciar(carpeta: Path, sol_usd, curvas=None, escanear: bool = False) -> Relampago:
     import sqlite3
     db = sqlite3.connect(Path(carpeta) / "relampago.db", check_same_thread=False, timeout=30)
-    rel = Relampago(db, curvas=curvas)
+    rel = Relampago(db, curvas=curvas, escanear=escanear)
     url = rpc_url(carpeta)
     if "helius" not in url:
         log.warning("relámpago: sin clave de Helius (vivo/helius.json): no arranca")

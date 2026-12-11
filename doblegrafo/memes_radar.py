@@ -662,10 +662,24 @@ class Radar:
         if r is None:
             self.db.execute("INSERT INTO rn_estado VALUES ('caja', ?)", (self.rn.capital,))
             self.db.execute("INSERT OR IGNORE INTO rn_estado VALUES ('inicio', ?)", (time.time(),))
+            self.db.execute("INSERT OR IGNORE INTO rn_estado VALUES ('etapa2', ?)", (time.time(),))
+            return self.rn.capital
+        if not self.db.execute("SELECT 1 FROM rn_estado WHERE k='etapa2'").fetchone():
+            # plan A: empieza de nuevo con 10 SOL y solo compra en la curva; lo anterior queda como historial
+            self.db.execute("UPDATE rn_estado SET v=? WHERE k='caja'", (self.rn.capital,))
+            self.db.execute("INSERT INTO rn_estado VALUES ('etapa2', ?)", (time.time(),))
+            self.db.execute("UPDATE rn_pos SET estado='cerrada', motivo='cierre etapa 1', ts_salida=? "
+                            "WHERE estado='abierta'", (int(time.time()),))
             return self.rn.capital
         return r[0]
 
+    def rn_desde(self) -> int:
+        self.rn_caja()
+        return int(self.db.execute("SELECT v FROM rn_estado WHERE k='etapa2'").fetchone()[0])
+
     def rn_abrir(self, c, fase, ahora, sol_usd):
+        if c.get("complete") or fase != "curva":
+            return  # 2026-12-10 (plan A): las 20 compradas recién graduadas se fueron a ~0 (rug al migrar)
         liq = c.get("liq")
         if (liq is not None and liq < self.rn.min_liq) or (liq is None and c.get("complete")):
             return  # precio sin dinero detrás: no se puede vender a ese precio
@@ -731,15 +745,16 @@ class Radar:
             v = sol * resto * ((mc or entrada) / entrada)
             valor += v
             abiertas.append({"symbol": sym, "ts": ts, "valor": v, "cobrado": cobrado, "max_mult": mx, "etapa": etapa})
+        desde = self.rn_desde()
         cerr = self.db.execute("SELECT COUNT(*), SUM(cobrado>sol), SUM(cobrado), SUM(sol), MAX(max_mult) "
-                               "FROM rn_pos WHERE estado='cerrada'").fetchone()
+                               "FROM rn_pos WHERE estado='cerrada' AND ts>=?", (desde,)).fetchone()
         ult = [dict(zip(("symbol", "ts_salida", "sol", "cobrado", "max_mult", "motivo"), r)) for r in self.db.execute(
-            "SELECT symbol, ts_salida, sol, cobrado, max_mult, motivo FROM rn_pos WHERE estado='cerrada' "
-            "ORDER BY ts_salida DESC LIMIT 20")]
+            "SELECT symbol, ts_salida, sol, cobrado, max_mult, motivo FROM rn_pos WHERE estado='cerrada' AND ts>=? "
+            "ORDER BY ts_salida DESC LIMIT 20", (desde,))]
         return {"capital_ini": self.rn.capital, "caja": caja, "valor_abiertas": valor, "total": caja + valor,
                 "abiertas": abiertas, "cerradas": cerr[0] or 0, "ganadoras": cerr[1] or 0,
                 "cobrado": cerr[2] or 0.0, "invertido_cerradas": cerr[3] or 0.0, "mejor_mult": cerr[4] or 0.0,
-                "ultimas": ult}
+                "ultimas": ult, "desde": desde, "solo_curva": True}
 
     def leer_compradores(self, mint: str, ahora: int, limite: int = 200) -> int:
         """Compras públicas de la moneda (wallet, hora, SOL). Solo cuentan las anteriores a `ahora`."""

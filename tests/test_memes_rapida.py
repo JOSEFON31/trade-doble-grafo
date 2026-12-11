@@ -2,7 +2,7 @@ import sqlite3
 import time
 
 from doblegrafo.memes_radar import costo_ida_vuelta
-from doblegrafo.memes_rapida import Rapida, leer_pool
+from doblegrafo.memes_rapida import Rapida, ReglasRapida, leer_pool
 
 SOL = 60.0
 
@@ -39,7 +39,7 @@ def test_leer_pool_solo_curva_pumpfun_contra_sol():
 def test_entra_por_volumen_y_sale_rapido():
     db = sqlite3.connect(":memory:")
     gt = FakeGT()
-    r = Rapida(db, gt, costo=costo_ida_vuelta)
+    r = Rapida(db, gt, ReglasRapida(activa=True), costo=costo_ida_vuelta)
     ahora = int(time.time())
     creado = ahora - 600
     # 1) recién vista, todavía sin volumen: no entra
@@ -71,7 +71,7 @@ def test_entra_por_volumen_y_sale_rapido():
 def test_stop_y_tiempo():
     db = sqlite3.connect(":memory:")
     gt = FakeGT()
-    r = Rapida(db, gt, costo=costo_ida_vuelta)
+    r = Rapida(db, gt, ReglasRapida(activa=True), costo=costo_ida_vuelta)
     ahora = int(time.time())
     for k in ("D", "E"):
         gt.pools[k] = pool_gt(k, f"{k}pump", 9000, 2000, 30, 10, 20, ahora - 300)
@@ -90,7 +90,7 @@ def test_stop_y_tiempo():
 def test_sale_si_se_apaga_la_actividad():
     db = sqlite3.connect(":memory:")
     gt = FakeGT()
-    r = Rapida(db, gt, costo=costo_ida_vuelta)
+    r = Rapida(db, gt, ReglasRapida(activa=True), costo=costo_ida_vuelta)
     ahora = int(time.time())
     gt.pools["F"] = pool_gt("F", "Fpump", 9000, 2000, 30, 10, 20, ahora - 300)
     r.ver_nuevos(list(gt.pools.values()), ahora)
@@ -100,3 +100,14 @@ def test_sale_si_se_apaga_la_actividad():
     assert db.execute("SELECT estado FROM rapida_pos").fetchone()[0] == "abierta"
     r.ciclo(ahora + 6 * 60, SOL)
     assert db.execute("SELECT estado, motivo FROM rapida_pos").fetchone() == ("cerrada", "sin actividad")
+
+
+def test_pausada_no_compra():
+    db = sqlite3.connect(":memory:")
+    gt = FakeGT()
+    r = Rapida(db, gt, costo=costo_ida_vuelta)  # por defecto pausada (plan A, 2026-12-10)
+    ahora = int(time.time())
+    gt.pools["A"] = pool_gt("A", "Apump", 9000, 2000, 30, 10, 20, ahora - 300)
+    r.ver_nuevos(list(gt.pools.values()), ahora)
+    r.ciclo(ahora, SOL)
+    assert db.execute("SELECT COUNT(*) FROM rapida_pos").fetchone()[0] == 0
