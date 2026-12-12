@@ -136,3 +136,59 @@ Descargar históricos reales de un universo de ETFs, correr el walk-forward y, s
 ## Licencia
 
 ARTEX es AGPL-3.0. Aquí no se incluye código suyo, solo se reimplementó la estructura de datos de forma independiente.
+
+## Bot de memecoins en Solana con grafo (`trader-memes`, solo simulación)
+
+Grafo de tokens ↔ narrativas de meme (perros, gatos, ranas, IA, política, Elon, famosos, animales virales, cultura de internet, Solana) ↔ fuentes de atención (Reddit por token y por narrativa, Wikipedia, GDELT si responde) ↔ señales. La arista `señal → narrativa` lleva el **crédito**: retorno medio neto de costos de las compras que esa señal disparó en esa narrativa, aprendido solo con el tramo de entrenamiento y vuelto a medir fuera de muestra. Así se ve qué noticias o memes movieron el precio de verdad y cuáles no.
+
+```bash
+trader-memes descargar --dias 200 --max-tokens 120   # ~1–2 h (GeckoTerminal pide ~6 s por llamada), ~20–40 MB
+trader-memes backtest                                # entrena en el 60 % inicial y prueba en el 40 % final
+trader-memes recolectar --minutos 15                 # registra pools nuevos según nacen (universo sin sesgo)
+trader-memes completar --dias-min 2                  # baja velas de los recolectados, vivos o muertos
+trader-memes backtest --recolectados                 # backtest sobre ese universo
+```
+
+Datos en `~/.trader/memes` (cámbialo con `MEMES_DATOS`). Fuentes gratuitas sin clave: GeckoTerminal (velas por hora ~6–7 meses, por día ~1 año; info anti-rug), arctic-shift (Reddit histórico: se baja el subreddit completo y se cuentan menciones en local), Wikimedia pageviews y GDELT (a menudo vacío).
+
+Costos que se cobran siempre: 0,25 % de comisión del DEX por lado, impacto de un pool x·y=k (tamaño / (liquidez/2)), 0,5 % de slippage por latencia por lado, gaps en los stops y 0,10 USD de priority fee + Jito por transacción (`--fee-fijo`). Filtros anti-rug: mint y freeze authority revocadas, top 10 holders ≤ 50 %, creador ≤ 10 %, sin honeypot, liquidez mínima.
+
+**Resultado (2026-12-02, detalle en `docs/resultados_memes.md`):** fuera de muestra no le gana al azar (percentil ~0,41 en los tres escenarios de fee); el +1.264 % dentro de muestra es sobreajuste.
+
+**Límites (honestos):** el universo histórico son tokens vivos hoy (sesgo de supervivencia; la mayoría de memecoins muere o es rug pull), y los filtros anti-rug miran el estado actual del token. Por eso el informe compara contra entradas al azar en los mismos tokens y da la tasa de rug por operación que bastaría para borrar la ganancia. En datos de ruido puro (tests) la estrategia queda en el percentil ~0,5 del azar, como debe ser. Nada de esto ejecuta operaciones reales; tampoco hay bundling, sniping de lanzamientos ni nada que mueva el precio.
+
+### Bot en tiempo real (`trader-memes-vivo`)
+
+```bash
+python -m doblegrafo.memes_vivo correr            # bot + recolector + visor en http://127.0.0.1:8787
+python -m doblegrafo.memes_vivo instalar-inicio   # Windows: arranca solo al encender el PC (carpeta Inicio)
+python -m doblegrafo.memes_vivo quitar-inicio
+```
+
+Arranca con 1 SOL **simulado** (modo papel) sobre precios reales: momentum (≥ 15 % en 6 h con volumen ≥ 2×) sobre el grafo de narrativas, salida +300 % / −35 % / 72 h, 10 % por operación (precios revisados cada minuto), hasta 4 posiciones. Si momentum acumula ≥30 operaciones en sombra con media negativa, deja de comprar y solo mide hasta que vuelva a ganar, anti-rug con top 10 ≤ 70 %. Es la combinación que dio x13 fuera de muestra en el torneo, **sin validar sin sesgo de supervivencia**. El visor solo escucha en 127.0.0.1 y solo puede pausar o reanudar.
+
+**Radar de pump.fun: aprende aunque no compre** (`memes_radar.py`, base `vivo/radar.db`; se apaga con `--sin-radar`). Mientras el bot espera, un segundo hilo:
+
+- Lee pump.fun cada 90 s, tanto monedas en la curva como graduadas. Anota cada moneda la primera vez que pasa 30k, 100k o 500k de market cap, con su ficha: edad, redes, creador y su historial, velocidad, narrativas y si es copia de otro ticker.
+- Abre una **operación en sombra** por cada señal, se compre o no. La salida es escalonada: 1/3 a x3, 1/3 a x10 y el resto con trailing 50 %, con stop −60 % y un máximo de 3 días. Cuenta los costos de la curva (1,25 % más impacto) o de la DEX. Las monedas que mueren y salen del feed se consultan una por una para cerrar su sombra (si no, solo cerrarían las ganadoras).
+- Acepta monedas lanzadas en pump.fun (mint `…pump`) y tokens de otro origen en PumpSwap solo si su pool tiene ≥ 20k USD de liquidez y un market cap ≤ 100× esa liquidez. Un pool graduado con menos de 2k USD cuenta como vaciado: su "subida" no se puede cobrar. Los x1.000 que dan los pools vacíos son trampas.
+- A las 72 horas hace la **autopsia**: x100, x10 (ganadora), x3, lateral o muerta. Con eso entrena un patrón k-NN (lift frente a la tasa base) y muestra en el visor las que **se escaparon** con sus "gemelos" del pasado.
+- Lleva un **grafo de wallets**: las que compraron antes de que el radar viera la moneda. Una wallet cuenta como ganadora con ≥3 monedas, ≥40 % de acierto y racha ≥2, sin contar al creador. Copiar llega tarde y los insiders pueden vender encima de los que copian, así que esta señal también tiene que ganarse su crédito en sombra.
+- Una señal solo pasa a **activa** con ≥30 sombras cerradas en 30 días, media positiva y mejor que `radar_base` (comprar todo lo que entra al radar). Entonces compra en papel el 3 % del capital, hasta 6 posiciones. También mide en sombra las señales por hora del bot (momentum, contagio, etc.).
+
+**Cartera "recién nacida" (simulada, 10 SOL).** Desde el 2026-12-08 las compras por momentum están apagadas (`comprar_momentum=False`; se siguen midiendo en sombra). En su lugar el radar simula una cartera de 10 SOL que pone 0,5 SOL en cada moneda de pump.fun que pasa 30k de market cap con menos de 2 h de vida. Al duplicar vende el 75 %; el 25 % restante queda como billete de lotería (se cobra si cae a la mitad después de hacer ≥ 20x, se da por perdido si cae bajo el 2 % de la entrada, o vence a los 30 días). Antes de duplicar sale en −50 % o a las 72 h. Desde el 2026-12-09 solo entra si la moneda tiene ≥ 3.000 USD de liquidez (o sigue en la curva sin dato de liquidez): Metrav y SONWIZ eran pools de PumpSwap casi vacíos que mostraban 40k de market cap. También vende todo (lotería incluida) si, tras 30 min dentro, la moneda tiene menos de 10 compras+ventas o menos de 300 USD operados en los últimos 30 min. Sus precios se refrescan cada ciclo (90 s).
+
+**Cartera "rápida" (simulada, 10 SOL, `memes_rapida.py`).** Solo monedas de pump.fun aún en la curva, con ≤ 60 min de vida y entre 3k y 25k USD de market cap (temprano en la curva). Entra por volumen de los últimos 5 min (≥ 800 USD y ≥ 15 % del market cap, ≥ 20 compras de ≥ 8 wallets, compras/ventas ≥ 1,3, precio no bajando) con 0,5 SOL, y sale a +40 %, −20 %, 20 min, o antes si tras 5 min dentro se apaga la actividad (< 5 compras+ventas o < 150 USD en 5 min). Una llamada a `pools/multi` por ciclo (~90 s): llega tarde frente a los bots de pump.fun.
+
+**Cartera "relámpago" (simulada, 10 SOL, `memes_relampago.py`, 2026-12-09).** Juan pidió operar como los bots que entran y salen rápido. Escucha en vivo: PumpPortal (gratis) avisa de cada moneda nueva y Helius (`logsSubscribe`, una suscripción por curva, hasta 150 a la vez) trae cada compra y venta (TradeEvent de pump.fun). Los trades de PumpPortal piden fondear una wallet suya con SOL real: no se usan. Descarta las monedas "mayhem" (2.000 millones de tokens, sin SOL real en la curva). Cliente websocket con la biblioteca estándar. Sin clave de Helius no arranca. Helius cobra 2 créditos por cada 0,1 MB recibido por websocket (el plan gratis trae 1 M al mes): la cartera lleva la cuenta (se ve en el visor). Juan pidió no poner tope (`creditos_dia=0`): si Helius corta, la relámpago reintenta cada 2 min, la rápida y la recién nacida siguen con GeckoTerminal cada 90 s y la lectura de curvas pasa al nodo público de Solana. Por el mismo canal, la rápida y la recién nacida (mientras la moneda siga en la curva) reciben el precio de sus posiciones al instante; la revisión cada 90 s queda de respaldo. Entra con 0,5 SOL en monedas de ≤ 10 min cuando en 30 s hay ≥ 8 compras de ≥ 6 wallets (sin el creador), ≥ 2 SOL netos y compras/ventas ≥ 1,5, con 3–50 SOL reales en la curva; sale a +30 %, −15 %, trailing 10 % tras +15 %, 20 s sin operaciones o 3 min. Cada orden se llena 1,5 s después (al precio de la siguiente operación), con la fórmula de la curva, 1 % de comisión por lado y 0,0005 SOL de red. No compite con los bots que compran en el mismo bloque: mide si salir en segundos sirve desde un PC. `--sin-relampago` la apaga.
+
+**Precio directo de pump.fun (`pump_curva.py`, 2026-12-09).** La rápida y la recién nacida leen la cuenta de la curva de cada moneda en Solana (una llamada `getMultipleAccounts` para hasta 50 monedas): el precio sale del contrato (con el supply del mint: hay monedas de 1.000 y de 2.000 millones de tokens) y no compran si la curva tiene menos de 3 SOL reales (Lone tenía 236 compras de bots y 0 SOL). RPC: `HELIUS_API_KEY` o `vivo/helius.json` (`{"api_key": "..."}`, solo en el PC, nunca en el repo); sin clave, el nodo público.
+
+**Modo real (apagado por defecto).** `python -m doblegrafo.memes_vivo plantilla-real` crea `vivo/real.ejemplo.json`. Solo se activa si lo renombras a `real.json`, pones `"activar": true`, escribes la frase exacta `ENTIENDO QUE PUEDO PERDER TODO` y apuntas `keypair` a tu archivo de llave local (formato Solana CLI); además hace falta `pip install solders`. Compra y vende vía Jupiter firmando en tu PC; nunca usa más de `max_sol` y deja de abrir posiciones si pierde más de `max_perdida_dia` en el día. La llave nunca sale de tu PC: no la pongas en el repo ni la pegues en ningún chat. Usa una wallet aparte con solo lo que estés dispuesto a perder.
+
+
+**Plan A (2026-12-10, aprobado por Juan).** Tras 24 h: relámpago 10 → 0,48 SOL (316 ops, media 0,94x), rápida 10 → 0,70 (154 ops, 0,88x), recién nacida 10 → 0,36 (las 20 compradas recién graduadas se fueron a ~0; las 4 en curva, +0,34 SOL). Cambios: la relámpago ya no compra (`--relampago-compra` la reactiva) y su canal solo sirve el precio en vivo y registra todos los lanzamientos de pump.fun (tabla `lanzamientos` en `relampago.db`); la rápida queda pausada (`ReglasRapida.activa`); la recién nacida solo compra en la curva y empieza una etapa nueva con 10 SOL.
+
+**Grafo de narrativas (`memes_narrativa.py`, idea de Juan).** "Cuando una moneda va a pegar salen muchas copias con el mismo nombre; la que pega suele ser la primera, o la primera que se gradúa." Agrupa monedas por nombre/ticker normalizado (componentes conexas) y mide si gana la primera lanzada o la primera graduada (contra el azar 1/tamaño), si las originales con copias pegan más que las solas, y cuánto rinde comprar la original cuando nace su 3.ª copia. `python -m doblegrafo.memes_narrativa [radar.db]`.
+
+**Cartera "narrativa" (papel, 10 SOL, 2026-12-10, Juan: "para mí un 42 % es bueno, aplícalo").** Compra 0,5 SOL de la primera moneda que se gradúa en un grupo de ≥ 3 con el mismo nombre (72 h), entre 15 min y 12 h después de graduarse, si vale ≥ 25k y ≥ 50 % de lo que valía al graduarse (los rugs vacían el pool a los 2–5 min). Al duplicar vende 75 % y deja 25 % de lotería; stop −40 %, 72 h. El radar ya no guarda saltos x100 a varios millones entre dos lecturas (precios rotos como VIDA y AU79) y borra los que ya había.
