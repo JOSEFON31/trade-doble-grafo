@@ -182,7 +182,7 @@ CREATE TABLE IF NOT EXISTS narr_estado (k TEXT PRIMARY KEY, v REAL);
 @dataclass
 class ReglasNarrativa:
     capital: float = 10.0
-    apuesta: float = 0.5
+    apuesta: float = 1.0          # 2026-12-11 Juan: 1 SOL por compra
     min_grupo: int = 3            # la moneda + ≥ 2 copias del mismo nombre en 72 h
     espera_min: float = 15        # tras graduarse: los rugs vacían el pool a los 2–5 min
     ventana_h: float = 12         # las copias suelen salir horas después
@@ -190,8 +190,9 @@ class ReglasNarrativa:
     fresco_s: float = 300         # solo decide con un precio de los últimos 5 min
     min_frac_grad: float = 0.5    # sigue valiendo ≥ 50 % de lo que valía al graduarse
     max_mc_dato: float = 5e7      # más que eso en una recién graduada es un dato roto (VIDA, AU79…)
-    venta_2x: float = 0.75        # igual que la recién nacida: al duplicar vende 75 %, 25 % de lotería
-    stop: float = 0.6             # antes de duplicar: sale si cae 40 %
+    meta: float = 1.5             # 2026-12-11 Juan: al +50 % saca lo invertido + ganancia
+    venta_meta: float = 0.8       # 80 % × 1,5 = 1,2: recupera el SOL invertido + 20 %; el 20 % queda de lotería
+    stop: float = 0.6             # antes de la meta: sale si cae 40 %
     horas_sin_2x: float = 72
     loteria_trail_desde: float = 10.0
     loteria_dias: float = 30
@@ -305,12 +306,12 @@ class Narrativa:
             neto = 1 - (self.costo("graduada", sol * resto * m * sol_usd, c["mc"], sol_usd) / 2 if self.costo else 0)
             vende, motivo = 0.0, None
             if etapa == "inicial":
-                if m >= 2:
-                    vende, etapa = e.venta_2x, "loteria"
+                if m >= e.meta:
+                    vende, etapa = e.venta_meta, "loteria"
                 elif m <= e.stop:
                     vende, motivo = resto, "stop"
                 elif ahora - ts >= e.horas_sin_2x * 3600:
-                    vende, motivo = resto, "sin duplicar en 72 h"
+                    vende, motivo = resto, f"sin llegar a x{e.meta:g} en {e.horas_sin_2x:.0f} h"
             else:
                 if m <= e.muerta:
                     vende, motivo, neto = resto, "lotería perdida", 0.0
@@ -354,5 +355,7 @@ class Narrativa:
                 "abiertas": ab, "cerradas": k[0] or 0, "ganadoras": k[1] or 0, "ultimas": ult, "evaluadas": motivos,
                 "reglas": f"primera graduada de un grupo de ≥{r.min_grupo} monedas con el mismo nombre (72 h); "
                           f"entra {r.espera_min:.0f} min–{r.ventana_h:.0f} h tras graduarse si vale ≥{r.min_mc / 1000:.0f}k "
-                          f"y ≥{r.min_frac_grad:.0%} de lo que valía al graduarse; 2x: vende 75 %, 25 % lotería; "
-                          f"stop −{1 - r.stop:.0%}, 72 h"}
+                          f"y ≥{r.min_frac_grad:.0%} de lo que valía al graduarse; {r.apuesta:g} SOL por compra; "
+                          f"en x{r.meta:g} vende {r.venta_meta:.0%} (recupera lo invertido + "
+                          f"{r.meta * r.venta_meta - 1:.0%}), {1 - r.venta_meta:.0%} lotería; "
+                          f"stop −{1 - r.stop:.0%}, {r.horas_sin_2x:.0f} h"}

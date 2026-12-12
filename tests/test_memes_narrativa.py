@@ -41,9 +41,15 @@ def test_cartera_narrativa_compra_la_primera_graduada_con_copias(tmp_path):
     assert r.narr.ciclo(t, 60.0) == 1
     est = r.narr.estado_json()
     assert [a["symbol"] for a in est["abiertas"]] == ["LAURA"] and est["evaluadas"]["cayó (¿rug?)"] == 1
-    # duplica: vende 75 %
-    r.narr.actualizar({"mint": "O1pump", "mc": 130_000, "complete": True}, t + 600, 60.0)
-    assert r.narr.estado_json()["abiertas"][0]["etapa"] == "loteria"
+    assert db.execute("SELECT sol FROM narr_pos").fetchone()[0] == 1.0  # 1 SOL por compra
+    # +40 %: todavía no vende
+    r.narr.actualizar({"mint": "O1pump", "mc": 84_000, "complete": True}, t + 300, 60.0)
+    assert r.narr.estado_json()["abiertas"][0]["etapa"] == "inicial"
+    # +50 %: vende 80 % (recupera lo invertido + ~20 %) y deja 20 % de lotería
+    r.narr.actualizar({"mint": "O1pump", "mc": 93_000, "complete": True}, t + 600, 60.0)
+    a = r.narr.estado_json()["abiertas"][0]
+    assert a["etapa"] == "loteria" and 1.1 < a["cobrado"] <= 1.25
+    assert abs(db.execute("SELECT resto FROM narr_pos").fetchone()[0] - 0.2) < 1e-9
 
 
 def test_salto_imposible():
