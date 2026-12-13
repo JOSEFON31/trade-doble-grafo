@@ -91,9 +91,9 @@ def test_narrativa_ignora_una_lectura_rota_y_reabre_la_loteria(tmp_path):
     from doblegrafo.memes_radar import Radar
     r = Radar(tmp_path, FakePF(), FakeBot())
     db, n, t = r.db, r.narr, 1_800_000_000
-    db.execute("INSERT INTO pf_coins (mint, symbol, mc) VALUES ('Bpump', 'BEAT', 1_400_000)")
+    db.execute("INSERT INTO pf_coins (mint, symbol, mc) VALUES ('Bpump', 'BEAT', 1400000)")
     db.execute("INSERT INTO narr_pos (mint, symbol, ts, sol, entrada, grupo, pico, resto, cobrado, etapa) "
-               "VALUES ('Bpump', 'BEAT', ?, 1.0, 230_000, 3, 230_000, 0.2, 1.48, 'loteria')", (t,))
+               "VALUES ('Bpump', 'BEAT', ?, 1.0, 230000, 3, 230000, 0.2, 1.48, 'loteria')", (t,))
     n.actualizar({"mint": "Bpump", "mc": 1_400_000}, t + 60, 60.0)
     n.actualizar({"mint": "Bpump", "mc": 39.5}, t + 120, 60.0)  # lectura rota aislada
     assert n.abiertas() == ["Bpump"]

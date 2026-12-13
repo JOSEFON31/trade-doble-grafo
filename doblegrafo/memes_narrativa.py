@@ -292,6 +292,8 @@ class Narrativa:
 
     def _evaluar(self, mint, mc, max_mc, grad) -> str:
         r = self.r
+        if not mint.endswith("pump"):
+            return "no es pump.fun"  # la idea de Juan es solo para pump.fun (GAIA era de Meteora)
         if (max_mc or 0) > r.max_mc_dato:
             return "dato roto"
         g = self.grupo(mint)
