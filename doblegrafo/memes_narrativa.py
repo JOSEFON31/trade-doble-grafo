@@ -210,6 +210,18 @@ class Narrativa:
             db.execute("INSERT OR REPLACE INTO narr_estado VALUES ('caja', ?)", (self.r.capital,))
             db.execute("INSERT INTO narr_estado VALUES ('v2', 1)")
             db.commit()
+        if not db.execute("SELECT 1 FROM narr_estado WHERE k='v3'").fetchone():
+            # 2026-12-13: una sola lectura rota (BEAT a $39 cuando valía ~1,4 M) cerró la lotería en 0.
+            # Se reabren las loterías "perdidas" cuya moneda sigue viva; la del precio actual decide desde aquí.
+            try:
+                db.execute("UPDATE narr_pos SET estado='abierta', resto=1-?, ts_salida=NULL, motivo=NULL "
+                           "WHERE estado='cerrada' AND motivo='lotería perdida' AND mint IN "
+                           "(SELECT n.mint FROM narr_pos n JOIN pf_coins p ON p.mint=n.mint "
+                           " WHERE p.mc > ? * n.entrada)", (self.r.venta_meta, self.r.muerta * 5))
+            except sqlite3.OperationalError:
+                pass  # sin pf_coins (pruebas aisladas)
+            db.execute("INSERT INTO narr_estado VALUES ('v3', 1)")
+            db.commit()
 
     def caja(self) -> float:
         r = self.db.execute("SELECT v FROM narr_estado WHERE k='caja'").fetchone()
@@ -301,6 +313,8 @@ class Narrativa:
         for pid, ts, sol, entrada, resto, cobrado, pico, mx, etapa in self.db.execute(
                 "SELECT id, ts, sol, entrada, resto, cobrado, pico, max_mult, etapa FROM narr_pos "
                 "WHERE estado='abierta' AND mint=?", (c["mint"],)).fetchall():
+            if self._lectura_rota(pid, c["mc"]):
+                continue  # caída >95 % en una sola lectura: se espera la siguiente para confirmarla
             m = c["mc"] / entrada
             pico, mx = max(pico, c["mc"]), max(mx, m)
             neto = 1 - (self.costo("graduada", sol * resto * m * sol_usd, c["mc"], sol_usd) / 2 if self.costo else 0)
@@ -330,6 +344,18 @@ class Narrativa:
             else:
                 self.db.execute("UPDATE narr_pos SET resto=?, cobrado=?, pico=?, max_mult=?, etapa=? WHERE id=?",
                                 (resto, cobrado, pico, mx, etapa, pid))
+
+    def _lectura_rota(self, pid: int, mc: float) -> bool:
+        """True si mc cae >95 % frente a la lectura anterior y aún no se confirmó con una segunda lectura."""
+        ku, ks = f"ult:{pid}", f"sosp:{pid}"
+        ult = self.db.execute("SELECT v FROM narr_estado WHERE k=?", (ku,)).fetchone()
+        sosp = self.db.execute("SELECT v FROM narr_estado WHERE k=?", (ks,)).fetchone()
+        if ult and ult[0] and (mc or 0) < 0.05 * ult[0] and not sosp:
+            self.db.execute("INSERT OR REPLACE INTO narr_estado VALUES (?, ?)", (ks, mc or 0))
+            return True
+        self.db.execute("DELETE FROM narr_estado WHERE k=?", (ks,))
+        self.db.execute("INSERT OR REPLACE INTO narr_estado VALUES (?, ?)", (ku, mc or 0))
+        return False
 
     def abiertas(self) -> list[str]:
         return [x[0] for x in self.db.execute("SELECT mint FROM narr_pos WHERE estado='abierta'")]

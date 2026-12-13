@@ -84,3 +84,27 @@ def test_narrativa_anula_lo_de_la_version_con_bug():
     n = Narrativa(db)
     assert n.caja() == 10
     assert db.execute("SELECT estado FROM narr_pos").fetchone()[0] == "anulada"
+
+
+def test_narrativa_ignora_una_lectura_rota_y_reabre_la_loteria(tmp_path):
+    from test_memes_radar import FakeBot, FakePF
+    from doblegrafo.memes_radar import Radar
+    r = Radar(tmp_path, FakePF(), FakeBot())
+    db, n, t = r.db, r.narr, 1_800_000_000
+    db.execute("INSERT INTO pf_coins (mint, symbol, mc) VALUES ('Bpump', 'BEAT', 1_400_000)")
+    db.execute("INSERT INTO narr_pos (mint, symbol, ts, sol, entrada, grupo, pico, resto, cobrado, etapa) "
+               "VALUES ('Bpump', 'BEAT', ?, 1.0, 230_000, 3, 230_000, 0.2, 1.48, 'loteria')", (t,))
+    n.actualizar({"mint": "Bpump", "mc": 1_400_000}, t + 60, 60.0)
+    n.actualizar({"mint": "Bpump", "mc": 39.5}, t + 120, 60.0)  # lectura rota aislada
+    assert n.abiertas() == ["Bpump"]
+    n.actualizar({"mint": "Bpump", "mc": 1_450_000}, t + 180, 60.0)
+    assert n.abiertas() == ["Bpump"]
+    n.actualizar({"mint": "Bpump", "mc": 30}, t + 240, 60.0)
+    n.actualizar({"mint": "Bpump", "mc": 25}, t + 300, 60.0)  # confirmada: ahora sí muere
+    assert n.abiertas() == []
+    # la versión anterior la cerró en 0: al arrancar se reabre si la moneda sigue viva
+    db.execute("DELETE FROM narr_estado WHERE k='v3'")
+    from doblegrafo.memes_narrativa import Narrativa
+    n2 = Narrativa(db)
+    assert n2.abiertas() == ["Bpump"]
+    assert abs(db.execute("SELECT resto FROM narr_pos").fetchone()[0] - 0.2) < 1e-9
